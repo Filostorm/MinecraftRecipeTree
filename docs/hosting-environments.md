@@ -74,6 +74,19 @@ their own. Use the ordinary `npm run build` when testing the local database itse
 7. Build and deploy with `npm run deploy:cloudflare-production`, then perform every production
    check listed in `AGENTS.md`.
 
+## Account tree sync
+
+- Migration `0012_account_sync` records the tree, revision-counter, link-code and device-token
+  tables for Drizzle. The Worker also creates them on first use (`worker/accountSyncSchema.ts`), as it
+  does for the account tables, so a deployment does not depend on applying the migration first.
+- The same migration and lazy schema add `account_records` (recipe choices and synced settings).
+- Routes: `/api/sync/trees`, `/api/sync/trees/<id>`, `/api/sync/records`, `/api/sync/link/*`, `/api/sync/devices` and the
+  `/link` redirect. `/api/sync/*` and `/link` are in the `run_worker_first` list in `vite.config.ts`.
+  They are answered by the environment's own Worker and D1; the beta data proxy must not forward
+  them, because they carry authorization and mutations.
+- Beta and production therefore hold separate synced trees, choices and settings. The mobile app and the released mods
+  talk to production; a mod can be pointed at beta with `-Drecipetree.syncOrigin=<beta URL>`.
+
 ## Sites-to-Cloudflare storage migration
 
 The temporary authenticated bridge at `/api/admin/migration/*` exports only the allowlisted D1

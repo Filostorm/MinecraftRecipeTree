@@ -36,7 +36,7 @@ import {datasetMountKey, type DatasetDescriptor} from './src/data/datasetCatalog
 import {isLocalPackExportUrl} from './src/data/runtimeDocumentLimits';
 import {theme} from './src/theme';
 import type {Manifest} from './src/types';
-import {Tab, UiProvider, useUi} from './src/ui/UiContext';
+import {MAX_OPEN_GRAPH_TREES, Tab, UiProvider, useUi} from './src/ui/UiContext';
 import {GraphTotalsProvider, useGraphTotals} from './src/graph/GraphTotalsContext';
 import {ResourcesScreen} from './src/components/ResourcesScreen';
 import {lightImpactFeedback, selectionFeedback} from './src/ui/haptics';
@@ -60,9 +60,16 @@ import {
 import {clearGraphSession, loadGraphSession} from './src/graph/graphSession';
 import type {RecipeImportReport} from './src/graph/RecipeImportDetailsModal';
 import {TreeShareModal} from './src/graph/TreeShareModal';
-import {parsePortableTree, assertPortableTreePackMatches} from './src/graph/portableTree';
+import {
+  assertPortableTreePackMatches,
+  parsePortableTree,
+  portableTreeBelongsToPack,
+  rebaseSyncedPortableTree,
+} from './src/graph/portableTree';
 import {pickPortableTreeFile} from './src/graph/portableTreeTransfer';
 import {UserProvider, useUser} from './src/account/UserContext';
+import {TreeSyncProvider, useTreeSync} from './src/sync/TreeSyncContext';
+import {newTreeId} from './src/sync/uuid';
 import {ThemePreferenceProvider, useThemePreference} from './src/ui/themePreference';
 import {hasSeenOnboarding, markOnboardingSeen} from './src/ui/onboarding';
 
@@ -142,6 +149,9 @@ const LazyDonationsModal = React.lazy(async () => {
   const module = await import('./src/donations/DonationsModal');
   return {default: module.DonationsModal};
 });
+
+/** A tree synced from another device does not take over the screen this soon after a local edit. */
+const SYNC_FOCUS_QUIET_MS = 2 * 60 * 1000;
 
 function DeferredModalFallback({label}: {label: string}) {
   // Replacing one native Modal with another races UIKit's dismissal animation.
@@ -230,9 +240,11 @@ function ThemedApp() {
         edges={Platform.OS === 'web' ? ['top', 'right', 'bottom', 'left'] : ['top', 'right', 'left']}>
         <StatusBar style={preference === 'light' ? 'dark' : 'light'} />
         <UserProvider>
-          <DatasetCatalogProvider>
-            <DatasetRoot />
-          </DatasetCatalogProvider>
+          <TreeSyncProvider>
+            <DatasetCatalogProvider>
+              <DatasetRoot />
+            </DatasetCatalogProvider>
+          </TreeSyncProvider>
         </UserProvider>
       </SafeAreaView>
     </SafeAreaProvider>
@@ -499,6 +511,7 @@ function Shell({
   const data = useData();
   const recipeStages = useRecipeStages();
   const account = useUser();
+  const treeSync = useTreeSync();
   const ui = useUi();
   const {tab, setTab, openGraphTrees, activeGraphTreeId} = ui;
   const activeGraphTree = openGraphTrees.find(tree => tree.id === activeGraphTreeId) ?? null;
@@ -566,6 +579,8 @@ function Shell({
   const recipeImportJobIdRef = useRef(0);
   const [recipeImportNotice, setRecipeImportNotice] = useState<string | null>(null);
   const [recipeImportReport, setRecipeImportReport] = useState<RecipeImportReport | null>(null);
+  const [linkCodeArrived, setLinkCodeArrived] = useState(false);
+  const syncedTreeOpeningRef = useRef(false);
   const [issueReportKind, setIssueReportKind] = useState<GitHubIssueKind>('bug');
   const [showGraphControls, setShowGraphControls] = useState(false);
   const [interfaceZoom, setInterfaceZoom] = useState(1);
@@ -661,13 +676,37 @@ function Shell({
     const session = loadGraphSession(data.descriptor);
     if (!session) {
       const starter = starterItem(data.items);
-      if (starter) ui.restoreGraph(starter.k, 'inputs');
+      if (starter) {
+        // Nobody chose the starter tree, so it stays off the account until it is edited.
+        const starterBuildId = newTreeId();
+        treeSync.markAutoOpened(starterBuildId);
+        ui.restoreGraph(starter.k, 'inputs', starterBuildId);
+      }
       else console.info('This pack has no standard starter item; leaving the first tree empty.', {pack: data.descriptor.slug});
       return;
     }
     ui.restoreGraph(session.rootKey, session.direction, session.buildId);
     if (!ui.restoredLastTab) setTab('graph');
-  }, [data.descriptor, data.items, openGraphTrees.length, recipeImportJob, setTab, ui.restoreGraph]);
+  }, [data.descriptor, data.items, openGraphTrees.length, recipeImportJob, setTab, treeSync.markAutoOpened, ui.restoreGraph]);
+  // The mod's link screen sends the player to /link?code=…, which lands here as ?link=….
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get('link');
+    if (code === null) return;
+    url.searchParams.delete('link');
+    window.history.replaceState(window.history.state, '', url.toString());
+    if (!/^[A-Za-z0-9-]{8,12}$/.test(code)) return;
+    treeSync.setLinkCodeDraft(code.toUpperCase());
+    setLinkCodeArrived(true);
+  }, [treeSync.setLinkCodeDraft]);
+  useEffect(() => {
+    if (!linkCodeArrived || account.status === 'loading') return;
+    if (account.user) {
+      setLinkCodeArrived(false);
+      setShowAccount(true);
+    } else setShowSignIn(true);
+  }, [account.status, account.user, linkCodeArrived]);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const url = new URL(window.location.href);
@@ -813,6 +852,111 @@ function Shell({
     setShowRecipeImport(false);
     setTab('graph');
   };
+  // Loads one account tree into a tab through the same incremental import a shared file uses.
+  // `focus` is false when another device changed the tree while this one is being worked on.
+  const openSyncedTree = async (treeId: string, focus: boolean): Promise<void> => {
+    const fetched = await treeSync.fetchTree(treeId);
+    if (!fetched) throw new Error('That tree was deleted on another device.');
+    const share = rebaseSyncedPortableTree(
+      parsePortableTree(JSON.stringify(fetched.document)),
+      data.descriptor,
+    );
+    assertPortableTreePackMatches(share, data.descriptor);
+    if (!data.itemsByKey.has(share.rootKey)) {
+      throw new Error('The starting item of that synced tree is not available in the selected modpack.');
+    }
+    const buildId = treeSync.buildIdForTree(treeId);
+    const open = openGraphTrees.find(tree => tree.buildId === buildId);
+    treeSync.expectBaseline(treeId, fetched.revision);
+    let localId: number;
+    if (open) {
+      localId = ui.reloadGraphTree(open.id, share.rootKey, share.direction);
+      if (focus) ui.setActiveGraphTree(open.id);
+    } else {
+      const previous = activeGraphTreeId;
+      localId = ui.openSyncedGraphTree(share.rootKey, share.direction, buildId);
+      if (!focus && previous !== null) ui.setActiveGraphTree(previous);
+    }
+    recipeImportJobIdRef.current += 1;
+    setRecipeImportJob({id: recipeImportJobIdRef.current, raw: JSON.stringify(share), treeId: localId});
+    setRecipeImportReport(null);
+    setRecipeImportNotice(null);
+  };
+  const openSyncedTreeRef = useRef(openSyncedTree);
+  openSyncedTreeRef.current = openSyncedTree;
+  const {
+    enabled: treeSyncEnabled,
+    openRequest: syncedTreeOpenRequest,
+    remoteChanges: syncedTreeChanges,
+    state: treeSyncState,
+  } = treeSync;
+  useEffect(() => {
+    if (!treeSyncEnabled || recipeImportJob || syncedTreeOpeningRef.current) return;
+    if (data.items.length === 0 || !initializedTree.current) return;
+    const run = (treeId: string, focus: boolean, requested: boolean) => {
+      syncedTreeOpeningRef.current = true;
+      void openSyncedTreeRef.current(treeId, focus)
+        .then(() => {
+          if (requested) setTab('graph');
+        })
+        .catch(error => {
+          console.error('A synced recipe tree could not be opened.', error);
+          treeSync.cancelBaseline(treeId);
+          if (requested) {
+            setRecipeImportNotice(
+              error instanceof Error ? error.message : 'That synced tree could not be opened.',
+            );
+            setTab('graph');
+          }
+        })
+        .finally(() => {
+          syncedTreeOpeningRef.current = false;
+        });
+    };
+    if (syncedTreeOpenRequest) {
+      treeSync.clearOpenRequest();
+      treeSync.dismissRemoteChanges([syncedTreeOpenRequest.treeId]);
+      run(syncedTreeOpenRequest.treeId, true, true);
+      return;
+    }
+    const packChanges = syncedTreeChanges.filter(change =>
+      portableTreeBelongsToPack(
+        {minecraftVersion: change.minecraftVersion, name: change.packName},
+        data.descriptor,
+      ),
+    );
+    if (packChanges.length === 0) return;
+    const isOpen = (treeId: string) => {
+      const buildId = treeSync.buildIdForTree(treeId);
+      return openGraphTrees.some(tree => tree.buildId === buildId);
+    };
+    // A tree with an unsent local edit is left alone: uploading that edit reports the conflict,
+    // both versions are kept, and the other device's version is offered again as its own tree.
+    const stale = packChanges.find(change => isOpen(change.id) && !treeSync.hasPending(change.id));
+    if (stale) {
+      treeSync.dismissRemoteChanges([stale.id]);
+      run(stale.id, false, false);
+      return;
+    }
+    const unopened = packChanges.filter(change => !isOpen(change.id));
+    if (unopened.length === 0) return;
+    // Only the most recently edited tree opens by itself; the rest stay listed under Account.
+    treeSync.dismissRemoteChanges(unopened.map(change => change.id));
+    const busyHere = Date.now() - treeSync.lastLocalEditAt() < SYNC_FOCUS_QUIET_MS;
+    if (busyHere && openGraphTrees.length >= MAX_OPEN_GRAPH_TREES) return;
+    run(unopened[0].id, !busyHere, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- treeSync methods are stable per account; state re-runs this.
+  }, [
+    data.descriptor,
+    data.items.length,
+    openGraphTrees,
+    recipeImportJob,
+    setTab,
+    syncedTreeChanges,
+    syncedTreeOpenRequest,
+    treeSyncEnabled,
+    treeSyncState,
+  ]);
   const infoMenu = (
     <View
       ref={infoMenuAnchorRef}

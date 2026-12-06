@@ -101,3 +101,24 @@ HTTP 200 with immutable caching, a fresh reload hydrated successfully, and the i
 passed. `/api/datasets` returned HTTP 200 with
 `X-MRT-Beta-Data-Origin: https://minecraftrecipetree.craftsmannsoftware.com`. Production was not
 changed.
+
+## 2026-12-05 — Account tree sync (web, mobile, 1.20.1 and 1.21.1 mods)
+
+- Application base commit: `fca3bec`, plus the uncommitted `account-tree-sync` working tree
+- Cloudflare Worker version: `4c6513e7-31b6-43ce-ba06-bcd26618311c`
+- URL: `https://minecraft-recipe-tree-beta.gtjoe51.workers.dev`
+
+`npm run deploy:cloudflare-beta` succeeded. Before deployment the sync (34), accounts (44), iOS (38),
+mobile-usability (24), Worker (26) and Cloudflare routing (5) suites, TypeScript, and `./gradlew
+build` for the 1.20.1 and 1.21.1 mods passed. The mods' sync engine also passed 28 checks against the
+real Worker sync handler served locally.
+
+A fresh browser tab hydrated without console errors. `/link?code=abcd-2345` answered 302 to
+`/?link=ABCD-2345` with `Cache-Control: no-store`; the signed-out app removed the code from the address
+and opened Sign in. `/api/sync/trees` refused an unauthenticated request and an unknown device token
+with 401. A hashed application asset returned 200 with immutable caching, and `/api/datasets` returned
+200 with `X-MRT-Beta-Data-Origin: https://minecraftrecipetree.craftsmannsoftware.com`.
+
+The beta Worker has its own D1 database, so trees synced on beta stay separate from production. The
+signed-in Account section, link approval, the mobile app (production API only) and a running game were
+not exercised. Production was not changed.

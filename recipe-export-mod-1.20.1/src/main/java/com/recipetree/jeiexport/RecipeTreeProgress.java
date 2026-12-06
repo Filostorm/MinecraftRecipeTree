@@ -70,7 +70,21 @@ public final class RecipeTreeProgress {
             int treeDepth,
             List<RecipeHistoryRoot> roots,
             List<RecipeHistorySelection> selections,
-            boolean snapshot) {
+            boolean snapshot,
+            /** The account tree this entry is a copy of; null until it is first synced. */
+            String syncId) {
+        public RecipeHistoryEntry(
+                String itemKey,
+                String recipeKey,
+                long amount,
+                boolean compactMode,
+                int treeDepth,
+                List<RecipeHistoryRoot> roots,
+                List<RecipeHistorySelection> selections,
+                boolean snapshot) {
+            this(itemKey, recipeKey, amount, compactMode, treeDepth, roots, selections, snapshot, null);
+        }
+
         public RecipeHistoryEntry(
                 String itemKey,
                 String recipeKey,
@@ -79,7 +93,22 @@ public final class RecipeTreeProgress {
                 int treeDepth,
                 List<RecipeHistorySelection> selections,
                 boolean snapshot) {
-            this(itemKey, recipeKey, amount, compactMode, treeDepth, null, selections, snapshot);
+            this(itemKey, recipeKey, amount, compactMode, treeDepth, null, selections, snapshot, null);
+        }
+
+        public RecipeHistoryEntry withSyncId(String id) {
+            return java.util.Objects.equals(syncId, id) ? this : new RecipeHistoryEntry(
+                    itemKey, recipeKey, amount, compactMode, treeDepth, roots, selections, snapshot, id);
+        }
+
+        public RecipeHistoryEntry withSnapshot(boolean saved) {
+            return snapshot == saved ? this : new RecipeHistoryEntry(
+                    itemKey, recipeKey, amount, compactMode, treeDepth, roots, selections, saved, syncId);
+        }
+
+        /** True when both entries describe the same tree content, whichever account tree they belong to. */
+        public boolean sameContent(RecipeHistoryEntry other) {
+            return other != null && withSyncId(null).equals(other.withSyncId(null));
         }
     }
 
@@ -155,8 +184,7 @@ public final class RecipeTreeProgress {
 
     public void saveFavoriteRecipe(ItemStack output, String recipeKey) {
         if (output.isEmpty() || recipeKey == null || recipeKey.isBlank()) return;
-        if (recipeKey.equals(favoriteRecipes.put(itemKey(output), recipeKey))) return;
-        save();
+        saveFavoriteRecipe(itemKey(output), recipeKey);
     }
 
     public void saveFavoriteRecipe(String ingredientKey, String recipeKey) {
@@ -164,16 +192,46 @@ public final class RecipeTreeProgress {
                 || recipeKey == null || recipeKey.isBlank()) return;
         if (recipeKey.equals(favoriteRecipes.put(ingredientKey, recipeKey))) return;
         save();
+        reportFavorite(ingredientKey, recipeKey);
     }
 
     public void clearFavoriteRecipe(ItemStack output) {
         if (output.isEmpty()) return;
-        if (favoriteRecipes.remove(itemKey(output)) != null) save();
+        clearFavoriteRecipe(itemKey(output));
     }
 
     public void clearFavoriteRecipe(String ingredientKey) {
         if (ingredientKey == null || ingredientKey.isBlank()) return;
-        if (favoriteRecipes.remove(ingredientKey) != null) save();
+        if (favoriteRecipes.remove(ingredientKey) == null) return;
+        save();
+        reportFavorite(ingredientKey, null);
+    }
+
+    /** Every favorite, keyed as {@link #favoriteRecipe(String)} reads them. */
+    Map<String, String> favoriteRecipes() {
+        Map<String, String> copy = new HashMap<>(favoriteRecipes);
+        copy.values().removeIf(java.util.Objects::isNull);
+        return copy;
+    }
+
+    /** Applies favorites chosen on other devices without reporting them back. */
+    void applySyncedFavorites(List<RecipeTreeSync.FavoriteChange> changes) {
+        boolean changed = false;
+        for (RecipeTreeSync.FavoriteChange change : changes) {
+            if (change.key() == null || change.key().isBlank()) continue;
+            if (change.recipeKey() == null) changed |= favoriteRecipes.remove(change.key()) != null;
+            else changed |= !change.recipeKey().equals(favoriteRecipes.put(change.key(), change.recipeKey()));
+        }
+        if (changed) save();
+    }
+
+    private static void reportFavorite(String key, String recipeKey) {
+        try {
+            RecipeTreeSync sync = RecipeTreeSyncClient.get();
+            if (sync.linked()) sync.noteFavorite(key, recipeKey);
+        } catch (RuntimeException error) {
+            JeiExportMod.LOGGER.warn("A favorite recipe could not be queued for account sync", error);
+        }
     }
 
     public boolean isRecipeTypeCollapsed(String recipeType) {
@@ -355,7 +413,8 @@ public final class RecipeTreeProgress {
                         entry.treeDepth(),
                         entry.roots(),
                         List.of(),
-                        entry.snapshot())
+                        entry.snapshot(),
+                        entry.syncId())
                 : entry;
     }
 

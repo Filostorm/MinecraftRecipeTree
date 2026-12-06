@@ -124,6 +124,8 @@ test('Cloudflare routes catalog, immutable datasets, and administration through 
     '/api/feedback',
     '/api/recipe-favorites*',
     '/api/auth/*',
+    '/api/sync/*',
+    '/link',
     '/api/donations*',
     '/api/modpacks*',
     '/dataset/publications/*',

@@ -6,6 +6,7 @@ import {
   noStoreJson,
   sha256Hex,
 } from './datasetRuntime.ts';
+import {accountSyncDeletionStatements, ensureAccountSyncSchema} from './accountSyncSchema.ts';
 
 export const AUTH_ROUTE_PREFIX = '/api/auth/';
 const initializedDatabases = new WeakMap<object, Promise<void>>();
@@ -339,8 +340,11 @@ async function deleteAccount(
   const donationTable = await db.prepare(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'donation_contributions' LIMIT 1",
   ).first<SqliteTableRow>();
+  // Synced trees and linked Minecraft installs are account data and leave with the account.
+  await ensureAccountSyncSchema(db);
   const statements = [
     db.prepare('DELETE FROM account_recipe_favorites WHERE user_id = ?').bind(user.id),
+    ...accountSyncDeletionStatements(db, user.id),
     db.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
   ];
   if (donationTable?.name === 'donation_contributions') {

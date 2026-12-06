@@ -479,7 +479,8 @@ public final class RecipeTreeProgress {
                 entry.treeDepth,
                 entry.roots,
                 entry.selections,
-                entry.snapshot);
+                entry.snapshot,
+                entry.syncId);
     }
 
     /** Last plan saved for one exact persistent ingredient identity. */
@@ -670,6 +671,8 @@ public final class RecipeTreeProgress {
         private final List<RecipeHistoryRoot> roots;
         private final List<RecipeHistorySelection> selections;
         private final boolean snapshot;
+        /** The account tree this entry is a copy of; null until it is first synced. */
+        private final String syncId;
 
         public RecipeHistoryEntry(
                 String itemIdentity,
@@ -680,6 +683,21 @@ public final class RecipeTreeProgress {
                 List<RecipeHistoryRoot> roots,
                 List<RecipeHistorySelection> selections,
                 boolean snapshot) {
+            this(itemIdentity, recipeIdentity, amount, compactMode, treeDepth, roots, selections,
+                    snapshot, null);
+        }
+
+        public RecipeHistoryEntry(
+                String itemIdentity,
+                String recipeIdentity,
+                long amount,
+                boolean compactMode,
+                int treeDepth,
+                List<RecipeHistoryRoot> roots,
+                List<RecipeHistorySelection> selections,
+                boolean snapshot,
+                String syncId) {
+            this.syncId = syncId;
             this.itemIdentity = itemIdentity;
             this.recipeIdentity = recipeIdentity;
             this.amount = amount;
@@ -727,6 +745,25 @@ public final class RecipeTreeProgress {
             return snapshot;
         }
 
+        public String getSyncId() {
+            return syncId;
+        }
+
+        public RecipeHistoryEntry withSyncId(String id) {
+            return Objects.equals(syncId, id) ? this : new RecipeHistoryEntry(itemIdentity,
+                    recipeIdentity, amount, compactMode, treeDepth, roots, selections, snapshot, id);
+        }
+
+        public RecipeHistoryEntry withSnapshot(boolean saved) {
+            return snapshot == saved ? this : new RecipeHistoryEntry(itemIdentity,
+                    recipeIdentity, amount, compactMode, treeDepth, roots, selections, saved, syncId);
+        }
+
+        /** True when both entries describe the same tree content, whichever account tree they belong to. */
+        public boolean sameContent(RecipeHistoryEntry other) {
+            return other != null && withSyncId(null).equals(other.withSyncId(null));
+        }
+
         @Override
         public boolean equals(Object other) {
             if (this == other) return true;
@@ -739,7 +776,8 @@ public final class RecipeTreeProgress {
                     && Objects.equals(itemIdentity, that.itemIdentity)
                     && Objects.equals(recipeIdentity, that.recipeIdentity)
                     && Objects.equals(roots, that.roots)
-                    && Objects.equals(selections, that.selections);
+                    && Objects.equals(selections, that.selections)
+                    && Objects.equals(syncId, that.syncId);
         }
 
         @Override
@@ -752,7 +790,8 @@ public final class RecipeTreeProgress {
                     treeDepth,
                     roots,
                     selections,
-                    snapshot);
+                    snapshot,
+                    syncId);
         }
     }
 

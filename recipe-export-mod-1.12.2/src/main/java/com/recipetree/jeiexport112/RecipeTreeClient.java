@@ -96,6 +96,7 @@ public final class RecipeTreeClient {
         lastViewedTree = null;
         activeWorldKey = null;
         RecipeTreeProgress.get().setActiveWorld(null);
+        RecipeTreeSyncClient.worldChanged(null);
         inventoryDiscoveryCooldown = 0;
         resetRecipesGuiReflection();
         RecipeTreeScreen.releaseRuntimeLayouts();
@@ -146,6 +147,7 @@ public final class RecipeTreeClient {
         lastViewedTree = null;
         activeWorldKey = resolved;
         RecipeTreeProgress.get().setActiveWorld(resolved);
+        RecipeTreeSyncClient.worldChanged(resolved);
 
         if (resolved == null) {
             JeiExportMod.LOGGER.warn(

@@ -213,3 +213,89 @@ export const donationWebhookEvents = sqliteTable(
   },
   table => [index('donation_webhook_events_processed_idx').on(table.processedAt)],
 );
+
+/** One monotonically increasing revision counter per account; every synced write takes the next value. */
+export const accountSyncState = sqliteTable('account_sync_state', {
+  userId: text('user_id').primaryKey().references(() => users.id, {onDelete: 'cascade'}),
+  revision: integer('revision').notNull().default(0),
+});
+
+/** Portable `.mrtree.json` documents saved to an account. `document` is null once deleted. */
+export const accountTrees = sqliteTable(
+  'account_trees',
+  {
+    userId: text('user_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+    treeId: text('tree_id').notNull(),
+    revision: integer('revision').notNull(),
+    deleted: integer('deleted').notNull().default(0),
+    minecraftVersion: text('minecraft_version').notNull(),
+    packName: text('pack_name'),
+    rootKey: text('root_key').notNull(),
+    source: text('source').notNull(),
+    document: text('document'),
+    byteLength: integer('byte_length').notNull().default(0),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  table => [
+    primaryKey({columns: [table.userId, table.treeId]}),
+    index('account_trees_user_revision_idx').on(table.userId, table.revision),
+  ],
+);
+
+/**
+ * Per-key account records: recipe choices (`kind = 'choice'`, keyed by Minecraft version, pack name
+ * and item) and viewer settings (`kind = 'setting'`). The last write wins; `value` is null once
+ * deleted.
+ */
+export const accountRecords = sqliteTable(
+  'account_records',
+  {
+    userId: text('user_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+    kind: text('kind').notNull(),
+    recordKey: text('record_key').notNull(),
+    revision: integer('revision').notNull(),
+    deleted: integer('deleted').notNull().default(0),
+    value: text('value'),
+    source: text('source').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  table => [
+    primaryKey({columns: [table.userId, table.kind, table.recordKey]}),
+    index('account_records_user_revision_idx').on(table.userId, table.revision),
+  ],
+);
+
+/** Minecraft installs linked to an account. Only a hash of each device token is stored. */
+export const accountDevices = sqliteTable(
+  'account_devices',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+    tokenHash: text('token_hash').notNull(),
+    name: text('name').notNull(),
+    createdAt: integer('created_at').notNull(),
+    lastUsedAt: integer('last_used_at').notNull(),
+  },
+  table => [
+    uniqueIndex('account_devices_token_hash_idx').on(table.tokenHash),
+    index('account_devices_user_idx').on(table.userId, table.createdAt),
+  ],
+);
+
+/** Short-lived link-code requests; `user_id` is set when the account approves the code. */
+export const accountDeviceLinks = sqliteTable(
+  'account_device_links',
+  {
+    deviceCodeHash: text('device_code_hash').primaryKey(),
+    userCode: text('user_code').notNull(),
+    deviceName: text('device_name').notNull(),
+    clientHash: text('client_hash').notNull(),
+    userId: text('user_id'),
+    createdAt: integer('created_at').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  table => [
+    uniqueIndex('account_device_links_user_code_idx').on(table.userCode),
+    index('account_device_links_rate_limit_idx').on(table.clientHash, table.createdAt),
+  ],
+);

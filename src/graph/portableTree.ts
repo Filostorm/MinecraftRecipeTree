@@ -332,6 +332,53 @@ export function assertPortableTreePackMatches(
   }
 }
 
+/**
+ * An account-synced tree outlives the publication it was built against, and a tree built in game
+ * never names a publication at all. Such a tree belongs to the selected pack when its Minecraft
+ * version matches and it names no different pack.
+ */
+export function portableTreeBelongsToPack(
+  pack: {minecraftVersion: string; name?: string | null; slug?: string | null},
+  descriptor: Pick<DatasetDescriptor, 'minecraftVersion' | 'displayName' | 'slug'>,
+): boolean {
+  if (pack.minecraftVersion !== descriptor.minecraftVersion) return false;
+  if (pack.slug != null && pack.slug !== descriptor.slug) return false;
+  return pack.name == null || pack.name === descriptor.displayName;
+}
+
+/**
+ * Re-target a synced tree at the selected publication of the same pack. Recipes are then resolved
+ * by their stable `recipeKey`; the per-publication `ref` fast path is dropped because its indexes
+ * are meaningless in any other publication. A tree for another pack is returned unchanged so the
+ * normal pack check reports it.
+ */
+export function rebaseSyncedPortableTree(
+  share: PortableRecipeTree,
+  descriptor: Pick<
+    DatasetDescriptor,
+    'minecraftVersion' | 'displayName' | 'packVersion' | 'slug' | 'publicationId'
+  >,
+): PortableRecipeTree {
+  if (!portableTreeBelongsToPack(share.pack, descriptor)) return share;
+  const samePublication =
+    share.pack.publicationId === descriptor.publicationId &&
+    (share.pack.version === undefined || share.pack.version === descriptor.packVersion);
+  if (samePublication) return share;
+  return {
+    ...share,
+    pack: {
+      minecraftVersion: share.pack.minecraftVersion,
+      ...(share.pack.name !== undefined ? {name: share.pack.name} : {}),
+      ...(share.pack.slug !== undefined ? {slug: share.pack.slug} : {}),
+    },
+    selections: share.selections.map(selection => {
+      if (selection.source.kind !== 'recipe' || selection.source.ref === undefined) return selection;
+      const {ref: _ref, ...source} = selection.source;
+      return {...selection, source};
+    }),
+  };
+}
+
 function portableSource(
   source: StoredGraphSource,
   recipeKeys: ReadonlyMap<string, string>,

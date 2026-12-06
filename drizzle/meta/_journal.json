@@ -85,6 +85,13 @@
       "when": 1789990739218,
       "tag": "0011_item_views",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796532639489,
+      "tag": "0012_account_sync",
+      "breakpoints": true
     }
   ]
 }

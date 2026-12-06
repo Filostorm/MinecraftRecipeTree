@@ -17,6 +17,7 @@ import {
   updateAccountSubscription,
 } from '../data/accountSubscription';
 import {theme} from '../theme';
+import {AccountSyncSection} from '../sync/AccountSyncSection';
 import {type ThemePreference, useThemePreference} from '../ui/themePreference';
 import {useUser} from './UserContext';
 
@@ -254,6 +255,8 @@ export function AccountModal({
               )}
             </View>
 
+            <AccountSyncSection onOpenTree={onClose} />
+
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Appearance</Text>
               <View accessibilityRole="radiogroup" style={styles.themePicker}>
@@ -386,7 +389,7 @@ export function AccountModal({
                 </TouchableOpacity>
               ) : (
                 <View style={styles.deleteConfirm}>
-                  <Text style={styles.helpText}>This permanently deletes the account and synced favorites.</Text>
+                  <Text style={styles.helpText}>This permanently deletes the account, its synced trees and favorites, and unlinks your Minecraft installs.</Text>
                   <View style={styles.actionRow}>
                     <TouchableOpacity style={styles.button} onPress={() => setConfirmDelete(false)}>
                       <Text style={styles.buttonText}>Keep account</Text>

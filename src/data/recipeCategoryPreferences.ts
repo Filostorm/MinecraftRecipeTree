@@ -1,3 +1,5 @@
+import {reportSettingChange} from '../sync/settingsEvents.ts';
+
 const STORAGE_KEY = 'collapsedRecipeCategories:v1';
 const STORAGE_VERSION = 1;
 const MAX_COLLAPSED_CATEGORIES = 512;
@@ -70,6 +72,7 @@ export function persistCollapsedRecipeCategories(collapsed: ReadonlySet<string>)
       collapsed: categoryIds,
     };
     storage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    reportSettingChange(STORAGE_KEY);
   } catch (error) {
     console.error('Recipe category collapse settings could not be saved to localStorage.', error);
   }

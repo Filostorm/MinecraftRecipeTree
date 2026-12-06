@@ -1,3 +1,4 @@
+import {newTreeId} from '../sync/uuid';
 import React, {createContext, useCallback, useContext, useMemo, useRef, useState} from 'react';
 import {Platform} from 'react-native';
 import {RecipeRef} from '../types';
@@ -73,6 +74,13 @@ interface Ui {
   /** Hydrates a saved graph as the one open tree, without changing the user's active workspace tab. */
   restoreGraph(key: string, direction: GraphDirection, buildId?: string): number;
   changeGraphDirection(id: number, direction: GraphDirection): void;
+  /**
+   * Opens an account-synced tree beside what is already open and focuses it, without switching
+   * the workspace tab. Its content arrives through a recipe import job for the returned ID.
+   */
+  openSyncedGraphTree(key: string, direction: GraphDirection, buildId: string): number;
+  /** Rebuilds an open tree from scratch so a newer synced copy can be imported into it. */
+  reloadGraphTree(id: number, key: string, direction: GraphDirection): number;
   /** Mob sprite animation on/off (persisted). */
   animateMobs: boolean;
   toggleAnimateMobs(): void;
@@ -80,8 +88,9 @@ interface Ui {
 
 const UiContext = createContext<Ui | null>(null);
 
+/** A build ID is also the tree's account sync ID, so it must be globally unique and stable. */
 function newBuildId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return newTreeId();
 }
 
 export function UiProvider({children}: {children: React.ReactNode}) {
@@ -147,6 +156,29 @@ export function UiProvider({children}: {children: React.ReactNode}) {
     setActiveGraphTreeId(id);
     return id;
   }, []);
+  const openSyncedGraphTree = useCallback((key: string, direction: GraphDirection, buildId: string) => {
+    const id = nextGraphTreeIdRef.current;
+    nextGraphTreeIdRef.current += 1;
+    const entry: OpenGraphTree = {id, buildId, rootKey: key, recipeRef: null, direction, requestId: 0};
+    setOpenGraphTrees(trees => {
+      const next = id % 2 === 0 ? [...trees, entry] : [entry, ...trees];
+      if (next.length <= MAX_OPEN_GRAPH_TREES) return next;
+      const oldest = next.reduce((min, tree) => (tree.id < min.id ? tree : min));
+      return next.filter(tree => tree.id !== oldest.id);
+    });
+    setActiveGraphTreeId(id);
+    return id;
+  }, []);
+  const reloadGraphTree = useCallback((id: number, key: string, direction: GraphDirection) => {
+    setOpenGraphTrees(trees =>
+      trees.map(tree =>
+        tree.id === id
+          ? {...tree, rootKey: key, recipeRef: null, direction, requestId: tree.requestId + 1}
+          : tree,
+      ),
+    );
+    return id;
+  }, []);
   const setActiveGraphTree = useCallback((id: number) => {
     setActiveGraphTreeId(id);
   }, []);
@@ -193,6 +225,8 @@ export function UiProvider({children}: {children: React.ReactNode}) {
       clearGraphTreeRecipe,
       restoreGraph,
       changeGraphDirection,
+      openSyncedGraphTree,
+      reloadGraphTree,
       animateMobs,
       toggleAnimateMobs,
     }),
@@ -212,6 +246,8 @@ export function UiProvider({children}: {children: React.ReactNode}) {
       closeItems,
       openRecipeInGraph,
       restoreGraph,
+      openSyncedGraphTree,
+      reloadGraphTree,
       toggleAnimateMobs,
     ],
   );

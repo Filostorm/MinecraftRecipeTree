@@ -115,6 +115,8 @@ export default defineConfig(async ({command}) => {
               '/api/feedback',
               '/api/recipe-favorites*',
               '/api/auth/*',
+              '/api/sync/*',
+              '/link',
               '/api/donations*',
               '/api/modpacks*',
               '/dataset/publications/*',

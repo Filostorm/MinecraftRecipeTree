@@ -1,5 +1,6 @@
 import React, {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import {Platform} from 'react-native';
+import {onSettingsApplied, reportSettingChange} from '../sync/settingsEvents';
 
 export type ThemePreference = 'dark' | 'light';
 
@@ -64,6 +65,12 @@ export function ThemePreferenceProvider({children}: {children: React.ReactNode})
     setMinecraftFontState(saved.minecraftFont);
     applyThemePreference(saved.preference, saved.minecraftFont);
     setRestored(true);
+    return onSettingsApplied(keys => {
+      if (!keys.includes(THEME_STORAGE_KEY) && !keys.includes(FONT_STORAGE_KEY)) return;
+      const synced = loadThemePreference();
+      setPreferenceState(synced.preference);
+      setMinecraftFontState(synced.minecraftFont);
+    });
   }, []);
 
   useEffect(() => {
@@ -77,6 +84,7 @@ export function ThemePreferenceProvider({children}: {children: React.ReactNode})
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      reportSettingChange(THEME_STORAGE_KEY);
     } catch (cause) {
       console.error('Theme preference could not be saved.', cause);
     }
@@ -90,7 +98,9 @@ export function ThemePreferenceProvider({children}: {children: React.ReactNode})
       window.localStorage.setItem(FONT_STORAGE_KEY, next ? 'minecraft' : 'default');
       if (window.localStorage.getItem(THEME_STORAGE_KEY) === 'minecraft') {
         window.localStorage.setItem(THEME_STORAGE_KEY, preference);
+        reportSettingChange(THEME_STORAGE_KEY);
       }
+      reportSettingChange(FONT_STORAGE_KEY);
     } catch (cause) {
       console.error('Font preference could not be saved.', cause);
     }

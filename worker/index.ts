@@ -31,6 +31,12 @@ import {
   handleRecipeRetentionReports,
 } from './recipeRetentionReports.ts';
 import {AUTH_ROUTE_PREFIX, handleUserAccounts, supabaseProjectUrl} from './userAccounts.ts';
+import {
+  ACCOUNT_LINK_PAGE,
+  ACCOUNT_SYNC_ROUTE_PREFIX,
+  accountLinkRedirect,
+  handleAccountSync,
+} from './accountSync.ts';
 import {DONATIONS_ROUTE, handleDonations} from './donations.ts';
 
 const PERMISSIONS_POLICY =
@@ -193,6 +199,12 @@ async function dispatchRequest(
   }
   if (url.pathname.startsWith(AUTH_ROUTE_PREFIX)) {
     return handleUserAccounts(request, runtime, url);
+  }
+  if (url.pathname.startsWith(ACCOUNT_SYNC_ROUTE_PREFIX)) {
+    return handleAccountSync(request, runtime, url);
+  }
+  if (url.pathname === ACCOUNT_LINK_PAGE && (request.method === 'GET' || request.method === 'HEAD')) {
+    return accountLinkRedirect(url);
   }
   if (url.pathname === DONATIONS_ROUTE || url.pathname.startsWith(`${DONATIONS_ROUTE}/`)) {
     return handleDonations(request, runtime, url);

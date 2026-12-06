@@ -57,6 +57,7 @@ public final class RecipeTreeClient {
             worldScope = nextScope;
             lastViewedTree = null;
             RecipeTreeProgress.get().setActiveWorld(nextScope);
+            RecipeTreeSyncClient.worldChanged(nextScope);
         }
         trackDiscoveredItems(minecraft);
 
@@ -89,6 +90,7 @@ public final class RecipeTreeClient {
         lastViewedTree = null;
         worldScope = null;
         RecipeTreeProgress.get().setActiveWorld(null);
+        RecipeTreeSyncClient.worldChanged(null);
     }
 
     private static void trackDiscoveredItems(Minecraft minecraft) {

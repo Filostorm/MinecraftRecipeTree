@@ -1,3 +1,5 @@
+import {reportSettingChange} from '../sync/settingsEvents.ts';
+
 const STORAGE_KEY_PREFIX = 'hiddenRecipeStages:v1:';
 const STORAGE_VERSION = 1;
 const MAX_HIDDEN_STAGES = 512;
@@ -11,6 +13,10 @@ interface StoredRecipeStagePreferences {
 
 let warnedUnavailableLoad = false;
 let warnedUnavailableSave = false;
+
+export function hiddenRecipeStagesStorageKey(datasetSlug: string): string {
+  return storageKey(datasetSlug);
+}
 
 function storageKey(datasetSlug: string): string {
   if (!DATASET_SLUG_PATTERN.test(datasetSlug) || datasetSlug.length > 80) {
@@ -82,6 +88,7 @@ export function persistHiddenRecipeStages(
       hidden,
     };
     storage.setItem(storageKey(datasetSlug), JSON.stringify(stored));
+    reportSettingChange(storageKey(datasetSlug));
   } catch (error) {
     console.error('Recipe stage visibility settings could not be saved to localStorage.', error);
   }

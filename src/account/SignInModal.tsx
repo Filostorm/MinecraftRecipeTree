@@ -83,7 +83,7 @@ export function SignInModal({
           <View style={styles.header}>
             <View style={styles.headerCopy}>
               <Text style={styles.title}>Sign in</Text>
-              <Text style={styles.subtitle}>Sync favorites across devices</Text>
+              <Text style={styles.subtitle}>Sync trees, recipe choices and settings across devices</Text>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close sign in" style={styles.closeButton} onPress={onClose}>
               <Text style={styles.closeText}>✕</Text>

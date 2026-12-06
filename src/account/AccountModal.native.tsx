@@ -13,6 +13,7 @@ import {isLocalPackDescriptor} from '../data/localPackStorage';
 import {DiscordIcon} from '../components/DiscordIcon';
 import {PackIcon} from '../components/DatasetPicker';
 import {EmailAccountForm} from './EmailAccountForm';
+import {AccountSyncSection} from '../sync/AccountSyncSection';
 import {theme} from '../theme';
 
 // The native account surface lives in the Settings tab. The web adapter remains a modal.
@@ -191,16 +192,19 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
           <View style={s.grow}><Text style={s.title}>Tree history</Text><Text style={s.detail}>Saved trees for your current pack</Text></View>
           <Text style={s.chevron}>›</Text>
         </TouchableOpacity>
-        <View style={[s.packRow, s.separator]}>
-          <View style={s.grow}><Text style={s.title}>Minecraft sync</Text><Text style={s.detail}>Automatic syncing isn’t connected yet.</Text></View>
-        </View>
+        {!account.user && (
+          <View style={[s.packRow, s.separator]}>
+            <View style={s.grow}><Text style={s.title}>Tree sync</Text><Text style={s.detail}>Sign in to keep your trees together across this app, the web and Minecraft.</Text></View>
+          </View>
+        )}
       </View>
+      <AccountSyncSection />
       {attribution && <DatasetDisclaimer attribution={attribution} variant="menu" />}
       {account.user && (
         <View style={s.session}>
           {pending && !downloadName && <ActivityIndicator color={theme.accent} />}
           <Action label="Sign out" disabled={pending} onPress={() => run(account.signOut)} />
-          <Action label="Delete account" destructive disabled={pending} onPress={() => Alert.alert('Delete your account?', 'This permanently deletes your Recipe Tree account and synced favorites.', [
+          <Action label="Delete account" destructive disabled={pending} onPress={() => Alert.alert('Delete your account?', 'This permanently deletes your Recipe Tree account, synced trees and favorites, and unlinks your Minecraft installs.', [
             {text: 'Cancel', style: 'cancel'},
             {text: 'Delete account', style: 'destructive', onPress: () => run(account.deleteAccount)},
           ])} />

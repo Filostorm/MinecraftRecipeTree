@@ -204,6 +204,12 @@ public final class RecipeTreeScreen extends Screen {
     private PlanNode inspectedNode;
     private int favoriteExpansionAttemptsRemaining = MAX_AUTOMATIC_FAVORITE_EXPANSIONS;
     private String status = "";
+    /** The account tree this screen edits; null until it is first synced. */
+    private String syncTreeId;
+    private long seenSyncUpdates = -1;
+    private int syncPollTicks;
+    /** While the tree is on screen the account is checked for changes about once a minute. */
+    private static final int SYNC_POLL_TICKS = 1200;
 
     public RecipeTreeScreen(ItemStack target, IJeiRuntime runtime) {
         this(target, runtime, List.of(target.copyWithCount(1)), false, null, new OutputHistory(runtime), true);
@@ -257,7 +263,7 @@ public final class RecipeTreeScreen extends Screen {
                 compactMode,
                 startingNodes.stream().mapToInt(this::treeDepth).max().orElse(1),
                 historyRoots(),
-                historySelections());
+                historySelections()).withSyncId(syncTreeId);
     }
 
     private List<RecipeTreeProgress.RecipeHistoryRoot> historyRoots() {
@@ -516,6 +522,41 @@ public final class RecipeTreeScreen extends Screen {
     public void tick() {
         super.tick();
         visibleRecipePages.forEach(page -> page.layout().ifPresent(this::tickRecipeLayout));
+        try {
+            tickAccountSync();
+        } catch (RuntimeException error) {
+            JeiExportMod.LOGGER.warn("Recipe Tree account sync could not update this screen", error);
+        }
+    }
+
+    /** Brings in trees changed on other devices while this screen is the one being looked at. */
+    private void tickAccountSync() {
+        if (minecraft == null || minecraft.screen != this) return;
+        RecipeTreeSync sync = RecipeTreeSyncClient.get();
+        if (!sync.linked()) return;
+        RecipeTreeProgress progress = RecipeTreeProgress.get();
+        List<RecipeTreeSync.FavoriteChange> favorites = sync.exchangeFavorites(progress::favoriteRecipes);
+        if (!favorites.isEmpty()) progress.applySyncedFavorites(favorites);
+        if (seenSyncUpdates < 0) {
+            sync.requestSyncIfStale(15_000);
+        } else if (++syncPollTicks >= SYNC_POLL_TICKS) {
+            syncPollTicks = 0;
+            sync.requestSyncIfStale(SYNC_POLL_TICKS * 25L);
+        }
+        long version = sync.updatesVersion();
+        if (version == seenSyncUpdates) return;
+        OutputHistory.SyncOutcome outcome = history.applyIncoming(this);
+        if (outcome.deferred()) return;
+        seenSyncUpdates = version;
+        if (outcome.replacement() != null) {
+            outcome.replacement().seenSyncUpdates = version;
+            outcome.replacement().status = "Updated from your Recipe Tree account";
+            minecraft.setScreen(outcome.replacement());
+        } else if (outcome.added() > 0) {
+            status = outcome.added() + (outcome.added() == 1 ? " tree" : " trees")
+                    + " synced from your account. Open History to view.";
+            updateButtons();
+        }
     }
 
     private void tickRecipeLayout(IRecipeLayoutDrawable<?> layout) {
@@ -4230,6 +4271,9 @@ public final class RecipeTreeScreen extends Screen {
             command.setMaxLength(80); command.setValue("/jeiexport all");
             addRenderableWidget(Button.builder(Component.literal("Run"), b -> runExportCommand())
                     .bounds(left + panelWidth - 78, bottom + 26, 68, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Account sync"),
+                            b -> minecraft.setScreen(new RecipeTreeSyncScreen(this)))
+                    .bounds(left + 10, bottom + 50, 110, 20).build());
             addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
                     .bounds(left + panelWidth - 78, bottom + 50, 68, 20).build());
         }
@@ -5920,7 +5964,8 @@ public final class RecipeTreeScreen extends Screen {
                 entries.subList(index + 1, entries.size()).clear();
             }
             RecipeTreeProgress.RecipeHistoryEntry descriptor = screen.historyEntry();
-            if (index >= 0 && entries.get(index).descriptor().equals(descriptor)) {
+            if (index >= 0 && entries.get(index).descriptor().sameContent(descriptor)) {
+                if (screen.syncTreeId == null) screen.syncTreeId = entries.get(index).syncId();
                 entries.set(index, new HistoryEntry(screen));
                 persist();
                 return;
@@ -5934,7 +5979,9 @@ public final class RecipeTreeScreen extends Screen {
         }
 
         private void saveSnapshot(RecipeTreeScreen screen) {
-            RecipeTreeProgress.RecipeHistoryEntry baseline = HistoryEntry.withSnapshot(screen.historyEntry(), true);
+            // The working tree keeps its account identity; the frozen copy becomes its own tree.
+            RecipeTreeProgress.RecipeHistoryEntry baseline =
+                    HistoryEntry.withSnapshot(screen.historyEntry().withSyncId(null), true);
             if (index + 1 < entries.size()) entries.subList(index + 1, entries.size()).clear();
             if (index >= 0 && entries.get(index).screen == screen) entries.set(index, new HistoryEntry(baseline));
             else { entries.add(new HistoryEntry(baseline)); index = entries.size() - 1; }
@@ -5970,6 +6017,8 @@ public final class RecipeTreeScreen extends Screen {
                 pendingEditIndex = -1;
                 return;
             }
+            // Editing a saved snapshot leaves the snapshot in place, so the edit is a new tree.
+            if (pendingEditEntry.savedSnapshot) screen.syncTreeId = null;
             HistoryEntry editedEntry = new HistoryEntry(screen);
             index = RecipeHistoryEdits.commit(
                     entries,
@@ -6052,6 +6101,15 @@ public final class RecipeTreeScreen extends Screen {
         }
 
         private void persist() {
+            try {
+                syncLocal();
+            } catch (RuntimeException error) {
+                JeiExportMod.LOGGER.warn("Recipe Tree account sync could not record local changes", error);
+            }
+            saveHistory();
+        }
+
+        private void saveHistory() {
             RecipeTreeProgress.RecipeHistoryEntry lastViewed =
                     index >= 0 && index < entries.size()
                             ? entries.get(index).descriptor()
@@ -6061,10 +6119,169 @@ public final class RecipeTreeScreen extends Screen {
                     lastViewed);
         }
 
+        /** What applying account changes did: trees added to History, and a rebuilt visible screen. */
+        private record SyncOutcome(int added, RecipeTreeScreen replacement, boolean deferred) {
+            private static final SyncOutcome NONE = new SyncOutcome(0, null, false);
+        }
+
+        /** A world's History takes at most this many account trees it has never held at once. */
+        private static final int MAX_SYNC_ADDITIONS = 16;
+
+        private static JsonObject portable(
+                RecipeTreeProgress.RecipeHistoryEntry descriptor,
+                RecipeTreeSync sync) {
+            JsonObject pack = descriptor.syncId() == null ? null : sync.packFor(descriptor.syncId());
+            return RecipeTreeSyncDocuments.toPortable(
+                    descriptor,
+                    pack != null ? pack : RecipeTreeSyncClient.currentPack(),
+                    Instant.now().toString());
+        }
+
+        private int indexOfSyncId(String id) {
+            for (int candidate = 0; candidate < entries.size(); candidate++) {
+                if (id.equals(entries.get(candidate).syncId())) return candidate;
+            }
+            return -1;
+        }
+
+        /** A tree rebuilt from its saved form was loaded, not edited. */
+        private void noteRestored(HistoryEntry entry) {
+            RecipeTreeSync sync = RecipeTreeSyncClient.get();
+            if (!sync.linked() || entry.syncId() == null) return;
+            RecipeTreeProgress.RecipeHistoryEntry descriptor = entry.descriptor();
+            JsonObject document = portable(descriptor, sync);
+            if (document != null) sync.noteRestored(descriptor.syncId(), document);
+            entry.noted = descriptor;
+        }
+
+        /** Reports every entry whose content changed since it was last reported. */
+        private void syncLocal() {
+            RecipeTreeSync sync = RecipeTreeSyncClient.get();
+            if (!sync.linked()) return;
+            Map<String, String> renames = sync.takeRenames();
+            Set<String> used = new HashSet<>();
+            for (HistoryEntry entry : entries) {
+                String id = entry.syncId();
+                if (id != null && renames.containsKey(id)) {
+                    id = renames.get(id);
+                    entry.assignSyncId(id);
+                }
+                // Two entries can never be the same account tree; the later one becomes its own.
+                if (id != null && !used.add(id)) entry.assignSyncId(null);
+            }
+            for (HistoryEntry entry : entries) {
+                RecipeTreeProgress.RecipeHistoryEntry descriptor = entry.descriptor();
+                if (descriptor.equals(entry.noted)) continue;
+                JsonObject document = portable(descriptor, sync);
+                if (document != null) {
+                    if (descriptor.syncId() == null) {
+                        entry.assignSyncId(java.util.UUID.randomUUID().toString());
+                        descriptor = entry.descriptor();
+                    }
+                    sync.noteLocal(descriptor.syncId(), document);
+                }
+                entry.noted = descriptor;
+            }
+        }
+
+        /**
+         * Adds trees changed on other devices to this world's History. A tree already here is
+         * replaced by its newer version; {@code visible} is rebuilt when it is that tree.
+         */
+        private SyncOutcome applyIncoming(RecipeTreeScreen visible) {
+            RecipeTreeSync sync = RecipeTreeSyncClient.get();
+            if (!sync.linked()) return SyncOutcome.NONE;
+            if (pendingEditEntry != null) return new SyncOutcome(0, null, true);
+            // Local edits are queued first so a tree with one is held back and both versions survive.
+            syncLocal();
+            List<RecipeTreeSync.Incoming> incoming = sync.takeIncoming();
+            if (incoming.isEmpty()) return SyncOutcome.NONE;
+            int unseen = 0;
+            for (RecipeTreeSync.Incoming tree : incoming) {
+                if (tree.document() != null && indexOfSyncId(tree.id()) < 0) unseen++;
+            }
+            int skip = Math.max(0, unseen - MAX_SYNC_ADDITIONS);
+            int added = 0;
+            RecipeTreeScreen replacement = null;
+            for (RecipeTreeSync.Incoming tree : incoming) {
+                int existing = indexOfSyncId(tree.id());
+                if (tree.document() == null) {
+                    if (existing < 0) continue;
+                    HistoryEntry removed = entries.get(existing);
+                    if (existing == index) {
+                        // Deleted elsewhere while open here: it stays as a local tree and only
+                        // returns to the account if it is edited again.
+                        String id = java.util.UUID.randomUUID().toString();
+                        removed.assignSyncId(id);
+                        JsonObject document = portable(removed.descriptor(), sync);
+                        if (document != null) sync.noteUntouched(id, document);
+                        removed.noted = removed.descriptor();
+                    } else {
+                        entries.remove(existing);
+                        if (existing < index) index--;
+                    }
+                    continue;
+                }
+                if (existing < 0 && skip > 0) {
+                    skip--;
+                    continue;
+                }
+                RecipeTreeProgress.RecipeHistoryEntry descriptor;
+                JsonObject local;
+                try {
+                    descriptor = RecipeTreeSyncDocuments.fromPortable(tree.id(), tree.document());
+                    local = RecipeTreeSyncDocuments.toPortable(
+                            descriptor, RecipeTreeSyncClient.currentPack(), Instant.now().toString());
+                } catch (RuntimeException unsupported) {
+                    JeiExportMod.LOGGER.info("Skipping synced tree {}: {}", tree.id(), unsupported.getMessage());
+                    continue;
+                }
+                if (local == null) continue;
+                sync.noteApplied(tree.id(), local);
+                if (existing >= 0) {
+                    HistoryEntry old = entries.get(existing);
+                    HistoryEntry updated = new HistoryEntry(descriptor.withSnapshot(old.savedSnapshot));
+                    updated.noted = updated.descriptor;
+                    entries.set(existing, updated);
+                    if (visible != null && old.screen == visible) replacement = updated.screen(this, runtime);
+                    continue;
+                }
+                HistoryEntry entry = new HistoryEntry(descriptor);
+                entry.noted = descriptor;
+                if (index < 0) {
+                    entries.add(entry);
+                } else {
+                    // Before the current tree, so opening another item does not discard it as "forward" history.
+                    entries.add(index, entry);
+                    index++;
+                }
+                added++;
+            }
+            if (index < 0 && !entries.isEmpty()) index = entries.size() - 1;
+            while (entries.size() > MAX_ENTRIES) {
+                int oldest = index == 0 ? 1 : 0;
+                entries.remove(oldest);
+                if (oldest < index) index--;
+            }
+            saveHistory();
+            return new SyncOutcome(added, replacement, false);
+        }
+
         private static final class HistoryEntry {
             private RecipeTreeProgress.RecipeHistoryEntry descriptor;
             private RecipeTreeScreen screen;
             private boolean savedSnapshot;
+            /** The content last reported to account sync, so unchanged entries cost nothing. */
+            private RecipeTreeProgress.RecipeHistoryEntry noted;
+
+            private String syncId() {
+                return screen != null ? screen.syncTreeId : descriptor.syncId();
+            }
+
+            private void assignSyncId(String id) {
+                if (screen != null) screen.syncTreeId = id;
+                descriptor = descriptor.withSyncId(id);
+            }
 
             private HistoryEntry(RecipeTreeProgress.RecipeHistoryEntry descriptor) {
                 this.descriptor = descriptor;
@@ -6084,16 +6301,7 @@ public final class RecipeTreeScreen extends Screen {
             private static RecipeTreeProgress.RecipeHistoryEntry withSnapshot(
                     RecipeTreeProgress.RecipeHistoryEntry entry,
                     boolean snapshot) {
-                if (entry.snapshot() == snapshot) return entry;
-                return new RecipeTreeProgress.RecipeHistoryEntry(
-                        entry.itemKey(),
-                        entry.recipeKey(),
-                        entry.amount(),
-                        entry.compactMode(),
-                        entry.treeDepth(),
-                        entry.roots(),
-                        entry.selections(),
-                        snapshot);
+                return entry.withSnapshot(snapshot);
             }
 
             private ItemStack item() {
@@ -6123,6 +6331,7 @@ public final class RecipeTreeScreen extends Screen {
                         descriptor.recipeKey(),
                         history,
                         false);
+                screen.syncTreeId = saved.syncId();
                 screen.restoringHistory = true;
                 try {
                     screen.applyHistoryAmount(saved.amount());
@@ -6130,6 +6339,11 @@ public final class RecipeTreeScreen extends Screen {
                     screen.applyHistorySelections(saved.selections());
                 } finally {
                     screen.restoringHistory = false;
+                }
+                try {
+                    history.noteRestored(this);
+                } catch (RuntimeException error) {
+                    JeiExportMod.LOGGER.warn("Recipe Tree account sync could not record a restored tree", error);
                 }
                 return screen;
             }

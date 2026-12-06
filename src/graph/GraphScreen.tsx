@@ -114,6 +114,9 @@ import {
 } from './panGesture';
 import type {GraphTransform, PanGestureOrigin} from './panGesture';
 import {recordRecipeHistory} from './recipeHistory';
+import {useTreeSync} from '../sync/TreeSyncContext';
+import {onSettingsApplied, reportSettingChange} from '../sync/settingsEvents';
+import {useRecipeChoiceSync} from './recipeChoiceSync';
 import {RecipeLoadTimeoutError, withRecipeLoadTimeout} from './recipeLoadTimeout';
 import {
   loadManualRetentionOverrides,
@@ -733,6 +736,21 @@ export function GraphScreen({
     expandRecipesOnceRef.current = storedPreference;
     setExpandRecipesOnce(storedPreference);
   }, [graphRequestId]);
+  // Graph options chosen on another device arrive through account sync; show them at once.
+  useEffect(
+    () =>
+      onSettingsApplied(keys => {
+        if (keys.includes(COMPACT_MODE_KEY)) setCompactMode(loadCompactMode());
+        if (keys.includes(RADIAL_LAYOUT_KEY)) setRadialLayout(loadRadialLayout());
+        if (keys.includes(USE_BYPRODUCTS_KEY)) setUseByproducts(loadUseByproducts());
+        if (keys.includes(EXPAND_RECIPES_ONCE_KEY)) {
+          const synced = loadExpandRecipesOnce();
+          expandRecipesOnceRef.current = synced;
+          setExpandRecipesOnce(synced);
+        }
+      }),
+    [],
+  );
   const pendingRecipeExpansionOwnersRef = useRef(new Map<string, ItemTreeNode>());
   const [exportingTree, setExportingTree] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
@@ -753,10 +771,43 @@ export function GraphScreen({
   const preferredSourcesRef = useRef(preferredSources);
   preferredSourcesRef.current = preferredSources;
   useEffect(() => {
+    // Also on becoming the active screen: another screen or account sync may have changed them.
+    if (!isActive) return;
     const loaded = loadPreferredSources(data.descriptor, preferredSourceIsAvailable);
     preferredSourcesRef.current = loaded;
     setPreferredSources(loaded);
-  }, [data.descriptor.publicationId, data.descriptor.slug, preferredSourceIsAvailable]);
+  }, [data.descriptor.publicationId, data.descriptor.slug, isActive, preferredSourceIsAvailable]);
+  const applySyncedChoices = useCallback(
+    (changes: ReadonlyArray<readonly [string, PreferredSource | null]>) => {
+      const next = {...preferredSourcesRef.current};
+      for (const [itemKey, source] of changes) {
+        if (source) next[itemKey] = source;
+        else delete next[itemKey];
+      }
+      preferredSourcesRef.current = next;
+      persistPreferredSources(data.descriptor, next);
+      setPreferredSources(next);
+      console.info('Recipe choices from your account were applied.', {count: changes.length});
+      // Keep the per-publication favorite (and its community count) on the same recipe.
+      for (const [itemKey, source] of changes) {
+        void updateCommunityRecipeFavorite(
+          data.descriptor,
+          itemKey,
+          source?.t === 'recipe' ? source.ref : null,
+        ).catch(error => {
+          console.error('The shared recipe favorite could not be updated.', error);
+        });
+      }
+    },
+    [data.descriptor],
+  );
+  const {reportLocal: reportLocalChoice} = useRecipeChoiceSync({
+    data,
+    isActive,
+    preferredSourcesRef,
+    isAvailable: preferredSourceIsAvailable,
+    applySynced: applySyncedChoices,
+  });
   const [manualRetentionOverrides, setManualRetentionOverrides] =
     useState<ManualRetentionOverrides>(() => loadManualRetentionOverrides(data.descriptor));
   const manualRetentionOverridesRef = useRef(manualRetentionOverrides);
@@ -1033,12 +1084,13 @@ export function GraphScreen({
       preferredSourcesRef.current = next;
       persistPreferredSources(data.descriptor, next);
       setPreferredSources(next);
+      reportLocalChoice(key, next[key] ?? null);
       const recipeRef = choice?.t === 'recipe' ? choice.ref : null;
       void updateCommunityRecipeFavorite(data.descriptor, key, recipeRef).catch(error => {
         console.error('The shared recipe favorite could not be updated.', error);
       });
     },
-    [data.descriptor],
+    [data.descriptor, reportLocalChoice],
   );
 
   const applyChoiceRef = useRef<
@@ -2908,6 +2960,25 @@ export function GraphScreen({
     );
   }, [data, graphDirection]);
 
+  // Account sync. Declared after `portableTreeJson` because that serializer is what gets synced.
+  const {enabled: treeSyncEnabled, noteLocalTree, flushLocalTree} = useTreeSync();
+  // True until this screen's content has been reported once, and again after every reload:
+  // whatever is serialized next was loaded, not edited, so the sync layer must not upload it over
+  // the copy it came from. Tracked even while signed out, because the account session usually
+  // resolves after a saved tree has already been restored.
+  const treeLoadedSinceSyncRef = useRef(true);
+  useEffect(() => {
+    if (restoringGraphSessionRef.current) {
+      treeLoadedSinceSyncRef.current = true;
+      return;
+    }
+    if (!treeSyncEnabled || !isActive || !root) return;
+    const restored = treeLoadedSinceSyncRef.current;
+    treeLoadedSinceSyncRef.current = false;
+    noteLocalTree(buildId, portableTreeJson, restored);
+  }, [buildId, isActive, noteLocalTree, portableTreeJson, root, treeSyncEnabled, version]);
+  useEffect(() => () => flushLocalTree(buildId), [buildId, flushLocalTree]);
+
   const shareCurrentTree = useCallback(async () => {
     const json = await portableTreeJson();
     return sharePortableTree(`${rootExportName}-tree.mrtree.json`, json);
@@ -3364,7 +3435,10 @@ export function GraphScreen({
       needsFitRef.current = true;
       try {
         const storage = globalThis.localStorage;
-        if (storage) storage.setItem(COMPACT_MODE_KEY, next ? '1' : '0');
+        if (storage) {
+          storage.setItem(COMPACT_MODE_KEY, next ? '1' : '0');
+          reportSettingChange(COMPACT_MODE_KEY);
+        }
         else if (Platform.OS === 'web') {
           console.warn('Compact graph mode is using memory only because localStorage is unavailable.');
         }
@@ -3381,7 +3455,10 @@ export function GraphScreen({
       needsFitRef.current = true;
       try {
         const storage = globalThis.localStorage;
-        if (storage) storage.setItem(RADIAL_LAYOUT_KEY, next ? '1' : '0');
+        if (storage) {
+          storage.setItem(RADIAL_LAYOUT_KEY, next ? '1' : '0');
+          reportSettingChange(RADIAL_LAYOUT_KEY);
+        }
         else if (Platform.OS === 'web') {
           console.warn('Radial graph layout is using memory only because localStorage is unavailable.');
         }
@@ -3400,7 +3477,10 @@ export function GraphScreen({
       if (persistPreference) {
         try {
           const storage = globalThis.localStorage;
-          if (storage) storage.setItem(EXPAND_RECIPES_ONCE_KEY, value ? '1' : '0');
+          if (storage) {
+          storage.setItem(EXPAND_RECIPES_ONCE_KEY, value ? '1' : '0');
+          reportSettingChange(EXPAND_RECIPES_ONCE_KEY);
+        }
           else if (Platform.OS === 'web') {
             console.warn('Expand-once graph mode is using memory only because localStorage is unavailable.');
           }
@@ -3587,7 +3667,10 @@ export function GraphScreen({
     setUseByproducts(value);
     try {
       const storage = globalThis.localStorage;
-      if (storage) storage.setItem(USE_BYPRODUCTS_KEY, value ? '1' : '0');
+      if (storage) {
+          storage.setItem(USE_BYPRODUCTS_KEY, value ? '1' : '0');
+          reportSettingChange(USE_BYPRODUCTS_KEY);
+        }
       else if (Platform.OS === 'web') {
         console.warn('Byproduct-credit preference is using memory only because localStorage is unavailable.');
       }

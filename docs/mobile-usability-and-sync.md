@@ -24,28 +24,114 @@ needs separate approval. Ranking failure is visible; unconfigured rate limiting 
 Popularity is approximate anonymous analytics, not a tamper-proof leaderboard. No account IDs or
 raw IP addresses are saved in the popularity table. Client deduplication is not fraud prevention.
 
-## Automatic sync — remaining implementation
+## Automatic tree sync
 
-Existing favorites already use authenticated server storage. Do not copy community favorites into
-personal favorites. Extend account sync with entity records rather than uploading the complete
-device storage or replacing a single giant snapshot:
+Signed-in accounts keep recipe trees together across the web viewer, the mobile app and the
+Minecraft 1.20.1 / 1.21.1 mods. Recipe choices and viewer settings sync separately (see below);
+the per-publication recipe favorites keep their existing authenticated storage.
 
-1. Account-scoped local stores and an outbox. Bind queued changes to the originating user ID;
-   never send user A's queue after switching to user B. Leave guest data separate until claimed.
-2. Trees keyed by stable build ID plus pack/publication identity. Save immutable revisions and use
-   optimistic concurrency; preserve both versions when devices independently edit the same tree.
-3. History keyed by pack/publication, item, recipe and direction. Sync explicit deletion tombstones
-   so an offline device cannot resurrect removed entries. Merge by server revision, not device clocks.
-4. An explicit preference allowlist: theme/font, graph behavior, recipe stages and animation settings.
-   Exclude credentials, device download paths, UI/content zoom, viewport position and diagnostics.
-5. Authenticated, bounded batch endpoint with indexed `(user_id, revision)` reads and per-record
-   revision checks. Pull on sign-in and foreground; debounce local writes. No perpetual polling.
-6. Show syncing/offline/error/conflict state in Account with a retry action. Keep local work usable
-   offline. Account deletion must delete sync records as well as favorites.
+- **Records.** One row per tree in `account_trees` (migration `0012_account_sync`; the Worker also
+  creates the tables on first use), holding the portable
+  `minecraft-recipe-tree` document, its pack identity, the client that wrote it and a revision from a
+  per-account counter. Deleting a tree leaves a tombstone so an offline device cannot bring it back.
+- **Protocol.** `GET /api/sync/trees?since=<revision>` lists changes; `POST /api/sync/trees` sends up
+  to eight changes, each carrying the revision it was based on. A stale base is answered with
+  `conflict` and the current record; the client then keeps its own version under a new tree ID, so
+  both versions survive. Accounts hold at most 200 trees.
+- **Web and mobile.** `src/sync/treeSyncEngine.ts` keeps an account-scoped outbox and baselines in
+  device storage; queued changes are never sent for a different user. It pulls on sign-in, on
+  foreground/focus and after local edits (debounced). There is no perpetual polling. A tree that was
+  only restored, and the starter tree a new device opens by itself, are not uploaded until edited.
+  The newest unopened tree for the selected pack opens by itself; open trees reload when another
+  device changes them, unless this device has unsent edits (then the conflict path keeps both).
+- **Account.** The Account dialog shows sync state with **Sync now** / **Retry**, the account's trees
+  for the selected pack with **Open** and **Delete everywhere**, the kept-both notice, and the linked
+  Minecraft installs with **Unlink**. Deleting the account deletes its trees and device tokens.
+- **Minecraft link.** The mod asks `POST /api/sync/link/start` for a short code and shows
+  `<site>/link?code=<code>`. `/link` redirects to `/?link=<code>`; the signed-in site shows the
+  install name and asks before approving. The mod then receives its own revocable `mrtd_…` bearer
+  token, which can only read and write trees and recipe choices. No password is typed in game.
 
-Before release, exercise two devices: offline edits, simultaneous tree edits, history deletion then
-reconnection, sign-out/account switching during an upload, expired sessions, and publication changes.
-Do not advertise trees/history/preferences as synced until these checks pass.
+## Recipe choice and settings sync
+
+The same account also carries the recipe chosen for each item and an allowlist of viewer settings.
+
+- **Records.** One row per value in `account_records` (`kind`, `record_key`, value, source, revision
+  from the same per-account counter as trees; deleting leaves a tombstone kept 180 days). Each key
+  holds one value and the last write to reach the account wins. `GET /api/sync/records?since=` lists
+  changes (500 per page); `POST /api/sync/records` sends up to 40 changes. An account holds at most
+  20,000 live records. Code: `worker/accountRecords.ts`.
+- **Recipe choices** are keyed by Minecraft version, pack name and item key (`item|minecraft:piston`),
+  so they follow the pack across publications. The value is a stable source:
+  `{kind:'recipe', recipeKey, allowFluidTransfer?, ingredientSelections?}`, `{kind:'mob', mobId}` or
+  `{kind:'block', blockKey}`. `recipeKey` is the portable tree recipe key, which is also the mods'
+  favorite-recipe key. The website and app convert between it and the open publication's recipe
+  index (`src/graph/recipeChoiceSync.ts`) and also update the per-publication favorite.
+- **Settings** sync between the website and the app only: theme, font, compact/radial/byproducts/
+  expand-once graph options, collapsed recipe categories and hidden recipe stages per pack
+  (`src/sync/syncedSettings.ts`). Zoom, the open tab, viewport, low-detail drawing, caches,
+  onboarding state and credentials stay on the device. A new device takes the account's values; a
+  setting changed here but not yet sent is not replaced by the account's.
+- **Engine.** `src/sync/recordSyncEngine.ts` runs beside the tree engine for the signed-in user:
+  pull, then collect changed settings, then push; choices are sent 1.5 seconds after a change and
+  retried after 15 seconds, 1 minute and 5 minutes while offline. The first time a publication is
+  opened signed in, its local choices that the account lacks are uploaded.
+- **Minecraft.** A linked 1.20.1 or 1.21.1 install exchanges its favorite recipes for the current
+  pack through the same token, which can read and write only trees and recipe choices. A favorite set
+  in game is uploaded 1.5 seconds later; choices from elsewhere are applied while the recipe tree
+  screen is open. On the first sync after linking, in-game favorites the account has no choice for
+  are uploaded, and the account's choice wins for items both have. An account server without
+  `/api/sync/records` shows "Recipe choices could not sync" and tree sync carries on.
+
+Still not synced: recipe history (it should be keyed by pack/publication, item, recipe and
+direction with tombstones), animation preferences and the mods' own settings.
+
+Known limits:
+
+- A client that cannot represent part of a tree and then edits it uploads its reduced version. The
+  in-game viewer keeps recipe selections and reusable inputs only, and ignores uses-directed trees.
+- Closing a tab or removing an in-game history entry never deletes the account tree; delete from
+  Account. There is no in-game delete.
+- The native app always talks to the production API, so mobile sync cannot be exercised on beta.
+- In game, trees and recipe choices are matched to the pack by Minecraft version and pack name,
+  which must equal the dataset's display name.
+- The mods key item favorites by registry id, so an item's subtypes share one favorite in game,
+  while the website may choose per subtype; a subtype choice from the website is not applied in game.
+- A mob or block choice has no in-game form; the install keeps its own favorite for that item.
+- A choice whose recipe has no portable key (or is missing from the open publication) stays on that
+  device, and that device keeps its own choice.
+- Theme and font are only stored on the web build today, so they do not change in the native app.
+- Settings and choices are last-write-wins per key; two devices changing the same one offline keep
+  whichever reaches the account last.
+
+Before release, exercise two devices and one Minecraft install: offline edits, simultaneous edits
+of one tree, deletion then reconnection, sign-out/account switching during an upload, expired
+sessions, an unlinked install, and a publication change. The automated suites (`npm run test:sync`
+and the mods' `RecipeTreeSync*` tests) cover the protocol and both engines against an in-memory
+account; they do not replace this run. Do not advertise tree sync until these checks pass, and do
+not advertise recipe history as synced at all.
+
+### Recipe choice and settings sync verification status (2026-12-06)
+
+- Pass: `npm run test:sync` (45), `test:accounts` (44), `test:recipe-stages` (8), `test:data` (582),
+  `test:ios` (38), `test:mobile-usability` (24), TypeScript, and `./gradlew test build` for the
+  1.20.1 and 1.21.1 mods.
+- The mods' engine was run against the real Worker handler over HTTP for both versions (41 checks):
+  an in-game favorite reaches the account, site choices reach the game (not mob sources or settings),
+  clearing on the site clears in game, and a newly linked install uploads only what the account lacks.
+- Not yet run: signed-in choices and settings across two browsers, the mobile app, and a running game.
+
+### Tree sync verification status (2026-12-05)
+
+- Pass: `npm run test:sync` (34), `test:accounts` (44), `test:ios` (38), `test:mobile-usability` (24),
+  `worker/index.test.mjs` (26), the Cloudflare routing test, TypeScript, and `./gradlew build` for
+  the 1.20.1 (102 tests) and 1.21.1 (103 tests) mods.
+- The mods' sync engine was run against the real Worker handler over HTTP with an in-memory database:
+  link, upload, site edit delivered in game, keep-both conflict, second install, deletion, unlink.
+- Built Worker checked locally: `/link?code=` redirects, the signed-out site removes the code from
+  the address and opens Sign in, `/api/sync/link/start` issues a code, unauthenticated reads get 401.
+- Not yet run: the signed-in Account section and link approval in a browser, the mobile app, and the
+  mod in a running game. Nothing is deployed to beta or production.
 
 ## Verification and release status
 

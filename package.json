@@ -95,6 +95,7 @@
     "test:multiblock": "node --test scripts/validate-export-data.test.mjs src/components/multiblockProjection.test.mjs src/data/currentMultiblockCompatibilityStructures.test.mjs src/data/legacyMultiblockMadness323Structures.test.mjs src/data/recipeStructure.test.mjs",
     "test:cold-dataset": "node --test scripts/benchmark-cold-dataset.test.mjs",
     "test:migration": "node --test worker/migration.test.mjs",
+    "test:sync": "node --test worker/accountSync.test.mjs src/sync/treeSyncEngine.test.mjs src/sync/recordSyncEngine.test.mjs src/graph/portableTreeSync.test.mjs",
     "test:accounts": "node --test src/account/authRedirect.test.mjs src/account/userCredentials.test.mjs src/account/userIdentity.test.mjs src/ui/themePreference.test.mjs worker/userAccounts.test.mjs worker/recipeFavorites.test.mjs worker/donations.test.mjs",
     "test:donations": "node --test worker/donations.test.mjs src/data/donations.test.mjs",
     "test:archive-streaming": "node --test src/data/fflateStreaming.test.mjs",

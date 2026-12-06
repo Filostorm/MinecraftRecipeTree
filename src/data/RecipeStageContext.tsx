@@ -1,5 +1,7 @@
-import React, {createContext, useCallback, useContext, useMemo, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
+import {onSettingsApplied} from '../sync/settingsEvents';
 import {
+  hiddenRecipeStagesStorageKey,
   loadHiddenRecipeStages,
   persistHiddenRecipeStages,
   toggleHiddenRecipeStage,
@@ -37,6 +39,18 @@ export function RecipeStageProvider({children}: {children: React.ReactNode}) {
     loadHiddenRecipeStages(data.descriptor.slug),
   );
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
+  useEffect(() => {
+    const slug = data.descriptor.slug;
+    return onSettingsApplied(keys => {
+      let key: string;
+      try {
+        key = hiddenRecipeStagesStorageKey(slug);
+      } catch {
+        return;
+      }
+      if (keys.includes(key)) setHiddenStages(loadHiddenRecipeStages(slug));
+    });
+  }, [data.descriptor.slug]);
 
   const updateHiddenStages = useCallback(
     (update: (current: ReadonlySet<string>) => Set<string>) => {
