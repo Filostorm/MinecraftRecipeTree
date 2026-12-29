@@ -56,7 +56,10 @@ final class RecipeTreeSyncClient {
             resolved.addProperty("minecraftVersion", SharedConstants.getCurrentVersion().getName());
             try {
                 PackIdentity identity = PackIdentityResolver.resolve(FMLPaths.GAMEDIR.get());
-                resolved.addProperty("name", identity.name());
+                resolved.addProperty("name", "curseforge".equals(identity.identitySource())
+                        ? RecipeTreeSyncDocuments.publishedPackName(identity.name(),
+                                PackIdentityResolver.curseForgeManifestName(FMLPaths.GAMEDIR.get()))
+                        : identity.name());
                 if (identity.version() != null) resolved.addProperty("version", identity.version());
             } catch (Exception error) {
                 JeiExportMod.LOGGER.warn("Could not resolve the installed pack identity for account sync", error);

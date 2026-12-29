@@ -9,9 +9,11 @@ import {
   View,
 } from 'react-native';
 import {useData} from '../data/DataContext';
-import {portableTreeBelongsToPack} from '../graph/portableTree';
+import {useDatasetCatalog} from '../data/DatasetCatalogContext';
+import type {DatasetDescriptor} from '../data/datasetCatalog';
 import {theme} from '../theme';
 import {type LinkedSyncDevice, useTreeSync} from './TreeSyncContext';
+import {groupTreesByPack, itemLabelFromKey} from './treePacks';
 import type {SyncedTreeSummary, TreeSyncState} from './treeSyncEngine';
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -21,6 +23,7 @@ const SOURCE_LABELS: Record<string, string> = {
   android: 'Android',
 };
 const VISIBLE_TREES = 8;
+const NO_DATASETS: readonly DatasetDescriptor[] = [];
 
 export function syncStatusText(state: TreeSyncState): string {
   if (state.status === 'syncing') return 'Syncing…';
@@ -47,7 +50,9 @@ export function relativeTime(then: number, now = Date.now()): string {
 export function AccountSyncSection({onOpenTree}: {onOpenTree?(): void}) {
   const sync = useTreeSync();
   const data = useData();
+  const catalog = useDatasetCatalog();
   const [showAllTrees, setShowAllTrees] = useState(false);
+  const [expandedPacks, setExpandedPacks] = useState<ReadonlySet<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [devices, setDevices] = useState<LinkedSyncDevice[] | null>(null);
   const [checked, setChecked] = useState<{code: string; deviceName: string} | null>(null);
@@ -80,22 +85,68 @@ export function AccountSyncSection({onOpenTree}: {onOpenTree?(): void}) {
       .finally(() => setBusy(false));
   };
 
-  const {packTrees, otherTrees} = useMemo(() => {
-    const pack: SyncedTreeSummary[] = [];
-    const other: SyncedTreeSummary[] = [];
-    for (const tree of sync.state.trees) {
-      (portableTreeBelongsToPack(
-        {minecraftVersion: tree.minecraftVersion, name: tree.packName},
-        data.descriptor,
-      ) ? pack : other).push(tree);
-    }
-    return {packTrees: pack, otherTrees: other};
-  }, [data.descriptor, sync.state.trees]);
+  const datasets = catalog.state.status === 'loading' ? NO_DATASETS : catalog.state.datasets;
+  const {packTrees, otherPacks} = useMemo(
+    () => groupTreesByPack(sync.state.trees, data.descriptor, datasets),
+    [data.descriptor, datasets, sync.state.trees],
+  );
 
   if (!enabled) return null;
   const code = sync.linkCodeDraft;
   const shownTrees = showAllTrees ? packTrees : packTrees.slice(0, VISIBLE_TREES);
   const problem = sync.state.status === 'error' || sync.state.status === 'offline' || sync.state.atLimit;
+
+  const treeRow = (tree: SyncedTreeSummary, name: string, dataset: DatasetDescriptor | null) => (
+    <View key={tree.id} style={styles.row}>
+      <View style={styles.grow}>
+        <Text style={styles.rowTitle} numberOfLines={1}>{name}</Text>
+        <Text style={styles.rowDetail} numberOfLines={1}>
+          {SOURCE_LABELS[tree.source] ?? tree.source} · {relativeTime(tree.updatedAt)}
+        </Text>
+      </View>
+      {confirmDelete === tree.id ? (
+        <>
+          <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setConfirmDelete(null)}>
+            <Text style={styles.buttonText}>Keep</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Delete this tree from every device"
+            style={[styles.button, styles.dangerButton]}
+            onPress={() => {
+              setConfirmDelete(null);
+              sync.deleteTree(tree.id);
+            }}>
+            <Text style={styles.dangerText}>Delete everywhere</Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <>
+          {dataset && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`Open the synced ${name} tree in ${dataset.displayName}`}
+              style={styles.button}
+              onPress={() => {
+                // The request outlives the pack switch; that pack's screen opens the tree.
+                sync.requestOpenTree(tree.id);
+                onOpenTree?.();
+                if (dataset.slug !== data.descriptor.slug) catalog.select(dataset.slug);
+              }}>
+              <Text style={styles.buttonText}>Open</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Delete the synced ${name} tree`}
+            style={styles.button}
+            onPress={() => setConfirmDelete(tree.id)}>
+            <Text style={styles.buttonText}>Delete</Text>
+          </TouchableOpacity>
+        </>
+      )}
+    </View>
+  );
 
   return (
     <View style={styles.section}>
@@ -145,67 +196,43 @@ export function AccountSyncSection({onOpenTree}: {onOpenTree?(): void}) {
       {packTrees.length === 0 ? (
         <Text style={styles.help}>No synced trees for this pack yet. Build a tree and it appears here.</Text>
       ) : (
-        shownTrees.map(tree => (
-          <View key={tree.id} style={styles.row}>
-            <View style={styles.grow}>
-              <Text style={styles.rowTitle} numberOfLines={1}>
-                {data.itemsByKey.get(tree.rootKey)?.n ?? tree.rootKey}
-              </Text>
-              <Text style={styles.rowDetail} numberOfLines={1}>
-                {SOURCE_LABELS[tree.source] ?? tree.source} · {relativeTime(tree.updatedAt)}
-              </Text>
-            </View>
-            {confirmDelete === tree.id ? (
-              <>
-                <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setConfirmDelete(null)}>
-                  <Text style={styles.buttonText}>Keep</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Delete this tree from every device"
-                  style={[styles.button, styles.dangerButton]}
-                  onPress={() => {
-                    setConfirmDelete(null);
-                    sync.deleteTree(tree.id);
-                  }}>
-                  <Text style={styles.dangerText}>Delete everywhere</Text>
-                </TouchableOpacity>
-              </>
-            ) : (
-              <>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Open this synced tree"
-                  style={styles.button}
-                  onPress={() => {
-                    sync.requestOpenTree(tree.id);
-                    onOpenTree?.();
-                  }}>
-                  <Text style={styles.buttonText}>Open</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Delete this synced tree"
-                  style={styles.button}
-                  onPress={() => setConfirmDelete(tree.id)}>
-                  <Text style={styles.buttonText}>Delete</Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
-        ))
+        shownTrees.map(tree => treeRow(tree, data.itemsByKey.get(tree.rootKey)?.n ?? itemLabelFromKey(tree.rootKey), data.descriptor))
       )}
       {packTrees.length > VISIBLE_TREES && (
         <TouchableOpacity accessibilityRole="button" style={styles.linkButton} onPress={() => setShowAllTrees(value => !value)}>
           <Text style={styles.linkText}>{showAllTrees ? 'Show fewer' : `Show all ${packTrees.length}`}</Text>
         </TouchableOpacity>
       )}
-      {otherTrees.length > 0 && (
-        <Text style={styles.help}>
-          {otherTrees.length} more {otherTrees.length === 1 ? 'tree belongs' : 'trees belong'} to other packs.
-          Select that pack to open {otherTrees.length === 1 ? 'it' : 'them'}.
-        </Text>
-      )}
+      {otherPacks.map(pack => {
+        const expanded = expandedPacks.has(pack.key);
+        const shown = expanded ? pack.trees : pack.trees.slice(0, VISIBLE_TREES);
+        return (
+          <React.Fragment key={pack.key}>
+            <Text style={styles.label}>
+              {(pack.dataset?.displayName ?? pack.name).toUpperCase()} · {pack.minecraftVersion}
+            </Text>
+            {!pack.dataset && (
+              <Text style={styles.help}>
+                This pack is not available here, so {pack.trees.length === 1 ? 'this tree opens' : 'these trees open'} only
+                in Minecraft.
+              </Text>
+            )}
+            {shown.map(tree => treeRow(tree, itemLabelFromKey(tree.rootKey), pack.dataset))}
+            {pack.trees.length > VISIBLE_TREES && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={styles.linkButton}
+                onPress={() => setExpandedPacks(current => {
+                  const next = new Set(current);
+                  if (!next.delete(pack.key)) next.add(pack.key);
+                  return next;
+                })}>
+                <Text style={styles.linkText}>{expanded ? 'Show fewer' : `Show all ${pack.trees.length}`}</Text>
+              </TouchableOpacity>
+            )}
+          </React.Fragment>
+        );
+      })}
 
       <Text style={styles.label}>LINK MINECRAFT</Text>
       <Text style={styles.help}>

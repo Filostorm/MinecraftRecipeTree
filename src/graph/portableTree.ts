@@ -1,5 +1,6 @@
 import type {DatasetDescriptor} from '../data/datasetCatalog.ts';
 import type {IngredientSelections} from '../data/ingredientAlternativeSelection.ts';
+import {samePackName} from '../data/packName.ts';
 import type {Recipe, RecipeRef, SlotEntry} from '../types.ts';
 import type {
   GraphSession,
@@ -307,7 +308,7 @@ export function assertPortableTreePackMatches(
       `This history is for Minecraft ${share.pack.minecraftVersion}; the selected pack uses ${descriptor.minecraftVersion}.`,
     );
   }
-  if (share.pack.name !== undefined && share.pack.name !== descriptor.displayName) {
+  if (share.pack.name !== undefined && !samePackName(share.pack.name, descriptor.displayName)) {
     throw new Error(
       `This history is for ${share.pack.name}; the selected pack is ${descriptor.displayName}. Select the matching pack before opening it.`,
     );
@@ -343,7 +344,7 @@ export function portableTreeBelongsToPack(
 ): boolean {
   if (pack.minecraftVersion !== descriptor.minecraftVersion) return false;
   if (pack.slug != null && pack.slug !== descriptor.slug) return false;
-  return pack.name == null || pack.name === descriptor.displayName;
+  return pack.name == null || samePackName(pack.name, descriptor.displayName);
 }
 
 /**

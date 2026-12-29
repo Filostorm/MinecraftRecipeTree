@@ -40,12 +40,23 @@ the per-publication recipe favorites keep their existing authenticated storage.
   both versions survive. Accounts hold at most 200 trees.
 - **Web and mobile.** `src/sync/treeSyncEngine.ts` keeps an account-scoped outbox and baselines in
   device storage; queued changes are never sent for a different user. It pulls on sign-in, on
-  foreground/focus and after local edits (debounced). There is no perpetual polling. A tree that was
+  foreground/focus and after local edits (debounced). See **Live updates** below. A tree that was
   only restored, and the starter tree a new device opens by itself, are not uploaded until edited.
   The newest unopened tree for the selected pack opens by itself; open trees reload when another
   device changes them, unless this device has unsent edits (then the conflict path keeps both).
+- **Live updates.** While the site or app is on screen it checks the account every 10 seconds, and
+  every 60 seconds after 10 minutes without a change or while offline; a hidden tab or backgrounded
+  app does not check. The three mods check every 10 seconds while the recipe tree screen is open, and
+  once a minute while the account cannot be reached. An open tree redraws when a change arrives.
+  Recipe choices and settings are checked at most once a minute.
+- **Pack names.** Trees and recipe choices belong to a Minecraft version and a pack name, compared by
+  lowercase letters and digits only (`src/data/packName.ts`, `RecipeTreeSyncDocuments.packKey`). A
+  CurseForge install uses the pack manifest's name when the launcher title starts with it word by
+  word, so "MeatballCraft Dimensional Ascension" syncs with the site's "MeatballCraft".
 - **Account.** The Account dialog shows sync state with **Sync now** / **Retry**, the account's trees
-  for the selected pack with **Open** and **Delete everywhere**, the kept-both notice, and the linked
+  from every pack, grouped by pack (`src/sync/treePacks.ts`), with **Open** and **Delete**. Opening
+  another pack's tree switches to that pack first; a tree whose pack the site does not publish can
+  only be opened in Minecraft. The dialog also has the kept-both notice, and the linked
   Minecraft installs with **Unlink**. Deleting the account deletes its trees and device tokens.
 - **Minecraft link.** The mod asks `POST /api/sync/link/start` for a short code and shows
   `<site>/link?code=<code>`. `/link` redirects to `/?link=<code>`; the signed-in site shows the
@@ -61,7 +72,7 @@ The same account also carries the recipe chosen for each item and an allowlist o
   holds one value and the last write to reach the account wins. `GET /api/sync/records?since=` lists
   changes (500 per page); `POST /api/sync/records` sends up to 40 changes. An account holds at most
   20,000 live records. Code: `worker/accountRecords.ts`.
-- **Recipe choices** are keyed by Minecraft version, pack name and item key (`item|minecraft:piston`),
+- **Recipe choices** are keyed by Minecraft version, pack name (see **Pack names**) and item key (`item|minecraft:piston`),
   so they follow the pack across publications. The value is a stable source:
   `{kind:'recipe', recipeKey, allowFluidTransfer?, ingredientSelections?}`, `{kind:'mob', mobId}` or
   `{kind:'block', blockKey}`. `recipeKey` is the portable tree recipe key, which is also the mods'
@@ -93,8 +104,8 @@ Known limits:
 - Closing a tab or removing an in-game history entry never deletes the account tree; delete from
   Account. There is no in-game delete.
 - The native app always talks to the production API, so mobile sync cannot be exercised on beta.
-- In game, trees and recipe choices are matched to the pack by Minecraft version and pack name,
-  which must equal the dataset's display name.
+- A pack whose install has a different name from the site's (beyond spelling, spacing and case, or
+  extra words after the manifest name) does not match, so its trees stay separate.
 - The mods key item favorites by registry id, so an item's subtypes share one favorite in game,
   while the website may choose per subtype; a subtype choice from the website is not applied in game.
 - A mob or block choice has no in-game form; the install keeps its own favorite for that item.
@@ -110,6 +121,31 @@ sessions, an unlinked install, and a publication change. The automated suites (`
 and the mods' `RecipeTreeSync*` tests) cover the protocol and both engines against an in-memory
 account; they do not replace this run. Do not advertise tree sync until these checks pass, and do
 not advertise recipe history as synced at all.
+
+### In-game verification status (2026-12-29)
+
+Run against a local copy of the Worker's sync handler with one test account shared by every install,
+not against beta or production.
+
+- Pass, automated: `npm run test:sync` (50), `test:accounts` (44), `test:data` (589), `test:ios` (38),
+  `test:mobile-usability` (24), `test:recipe-stages` (8), TypeScript, and the unit tests of the three
+  mods.
+- Pass, before live updates were added: linking by code, trees and favorites both ways, simultaneous
+  edits kept as two trees, and removal of an install on the site (1.20.1 and 1.21.1); offline edits,
+  recovery, restart and deletion on the site (1.20.1 only).
+- Pass, with live updates: a site-side edit redrew the open tree within about 10 seconds in 1.12.2,
+  1.20.1 and 1.21.1; an edit in 1.12.2 reached an open browser tab in about 6 seconds; a recipe choice
+  made elsewhere reached 1.20.1 in 50 seconds. The 1.12.2 edits used the real site UI with MeatballCraft
+  data and an install titled "MeatballCraft Dimensional Ascension"; the 1.20.1 and 1.21.1 edits were
+  sent by a script using the site's sync engine.
+- Pass, in the browser: trees from four packs listed by pack, and opening another pack's tree switched
+  packs and loaded it.
+- Not yet run: the phone app (it talks only to production, which does not serve account sync yet),
+  two signed-in browsers, expired sessions, account switching during an upload, a publication change,
+  and any of this on beta.
+- Known rough edges: after an install is removed on the site, the game says to link again but the
+  player must first choose **Unlink this install**; unlinking in game leaves the install listed under
+  Account until it is removed there.
 
 ### Recipe choice and settings sync verification status (2026-12-06)
 

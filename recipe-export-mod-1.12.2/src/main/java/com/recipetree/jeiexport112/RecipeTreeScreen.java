@@ -92,8 +92,8 @@ public final class RecipeTreeScreen extends GuiScreen {
     private static final int BUTTON_CENTER = 9;
     private static final int BUTTON_RECIPE_BOOK = 11;
 
-    /** While the tree is on screen the account is checked for changes about once a minute. */
-    private static final int SYNC_POLL_TICKS = 1200;
+    /** While the tree is on screen the account is checked for changes every ten seconds. */
+    private static final int SYNC_POLL_TICKS = 200;
     /** A world's History takes at most this many account trees it has never held at once. */
     private static final int MAX_SYNC_ADDITIONS = 16;
 

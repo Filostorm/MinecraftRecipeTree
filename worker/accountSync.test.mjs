@@ -414,7 +414,7 @@ test('recipe choices and settings sync per key and the last write wins', async (
   assert.equal(pulled.cursor, 3);
   assert.equal(pulled.more, false);
   const piston = pulled.records.find(record => record.itemKey === 'item|minecraft:piston');
-  assert.deepEqual(piston.pack, PACK);
+  assert.deepEqual(piston.pack, {minecraftVersion: PACK.minecraftVersion, name: 'examplepack'});
   assert.deepEqual(piston.value, {kind: 'recipe', recipeKey: 'minecraft:crafting|minecraft:piston'});
   assert.equal(piston.source, 'web');
   assert.deepEqual(
@@ -435,9 +435,15 @@ test('recipe choices and settings sync per key and the last write wins', async (
   ]);
   assert.equal((await pullRecordChanges(runtime, 5)).records.length, 0);
 
+  // Minecraft and the website may spell the pack differently; the item still has one choice.
+  const respelled = {...PACK, name: PACK.name.toUpperCase().replace(' ', ' - ')};
+  await pushRecordChanges(runtime, [{kind: 'choice', pack: respelled, itemKey: 'item|minecraft:piston', value: null}]);
+  const pistons = (await pullRecordChanges(runtime)).records.filter(record => record.itemKey === 'item|minecraft:piston');
+  assert.deepEqual(pistons.map(record => [record.revision, record.deleted]), [[6, true]]);
+
   // Trees and records share one revision counter, so neither can reuse the other's numbers.
   const savedTree = await (await push(runtime, [{id: TREE_A, baseRevision: 0, document: tree()}])).json();
-  assert.equal(savedTree.results[0].revision, 6);
+  assert.equal(savedTree.results[0].revision, 7);
 });
 
 test('records refuse malformed choices, foreign origins and oversize batches', async () => {
