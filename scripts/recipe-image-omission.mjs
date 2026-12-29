@@ -1,6 +1,7 @@
 import {basename, posix, relative, sep} from 'node:path';
 import {readJsonDocument} from './export-data-utils.mjs';
 import {normalizedLogicalRecipePngPath} from './recipe-image-inventory.mjs';
+import {readArrayDocument} from './sharded-documents.mjs';
 
 function relativeKey(root, path) {
   return relative(root, path).split(sep).join('/');
@@ -16,10 +17,9 @@ export async function collectDeclaredRecipePngOmissions(exportRoot, recipeMetada
   for (const sourcePath of [...recipeMetadataPaths].sort()) {
     if (basename(sourcePath) !== 'recipes.json') continue;
     const documentKey = relativeKey(exportRoot, sourcePath);
-    const document = await readJsonDocument(sourcePath, documentKey);
-    if (!Array.isArray(document)) {
-      throw new Error(`${documentKey} must contain a recipe array before image omission.`);
-    }
+    const {value: document} = await readArrayDocument(
+      exportRoot, await readJsonDocument(sourcePath, documentKey), documentKey,
+    );
     const categoryDirectory = posix.dirname(documentKey);
     for (const [recipeIndex, recipe] of document.entries()) {
       if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe) || !('img' in recipe)) {

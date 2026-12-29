@@ -26,6 +26,8 @@ import {writePublicationId} from './publication-id.mjs';
 import {
   MAX_SHARD_BYTES,
   SHARDED_JSON_FORMAT,
+  readArrayDocument,
+  readObjectDocument,
   shardArrayDocument,
   shardObjectDocument,
 } from './sharded-documents.mjs';
@@ -88,6 +90,12 @@ function parseArguments(args) {
 
 function relativeKey(root, path) {
   return relative(root, path).split(sep).join('/');
+}
+
+function isRecipeMetadata(path) {
+  // The logical recipe documents are repacked below, replacing their old parts.
+  return extname(path).toLowerCase() === '.json' &&
+    !/^recipes\/[^/]+\/parts\/part-\d+\.json$/.test(relativeKey(exportRoot, path));
 }
 
 async function writeJson(path, value, label, {bounded = true} = {}) {
@@ -234,7 +242,7 @@ async function packGtnhStructuredDataOnly() {
 
   const recipeFiles = await collectFiles(recipesRoot);
   const recipeMetadata = recipeFiles
-    .filter(path => extname(path).toLowerCase() === '.json')
+    .filter(isRecipeMetadata)
     .sort();
   const omission = await collectDeclaredRecipePngOmissions(exportRoot, recipeMetadata);
   let omittedRecipeImageBytes = 0;
@@ -357,7 +365,9 @@ async function packGtnhStructuredDataOnly() {
       'structured-data-only categories.json',
     );
 
-    const indexDocument = await readJsonDocument(join(exportRoot, 'index.json'), 'index.json');
+    const {value: indexDocument} = await readObjectDocument(
+      exportRoot, await readJsonDocument(join(exportRoot, 'index.json'), 'index.json'), 'index.json',
+    );
     const packedIndex = await shardObjectDocument(
       indexDocument,
       stagingDocumentsRoot,
@@ -402,9 +412,7 @@ async function packGtnhStructuredDataOnly() {
       const documentKey = relativeKey(exportRoot, sourcePath);
       let document = await readJsonDocument(sourcePath, documentKey);
       if (basename(sourcePath) === 'recipes.json') {
-        if (!Array.isArray(document)) {
-          throw new Error(`${documentKey} must contain a recipe array before rights filtering.`);
-        }
+        ({value: document} = await readArrayDocument(exportRoot, document, documentKey));
         document = document.map(recipe => {
           if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) return recipe;
           const {
@@ -570,7 +578,7 @@ const imageFiles = [...filesByRoot.values()].flat();
 const pngImages = imageFiles.filter(path => extname(path).toLowerCase() === '.png');
 const recipeMetadata = filesByRoot
   .get(recipesRoot)
-  .filter(path => extname(path).toLowerCase() === '.json')
+  .filter(isRecipeMetadata)
   .sort();
 const omission = omitRecipeImages
   ? await collectDeclaredRecipePngOmissions(exportRoot, recipeMetadata)
@@ -798,7 +806,9 @@ try {
     'packed categories.json',
   );
 
-  const indexDocument = await readJsonDocument(join(exportRoot, 'index.json'), 'index.json');
+  const {value: indexDocument} = await readObjectDocument(
+    exportRoot, await readJsonDocument(join(exportRoot, 'index.json'), 'index.json'), 'index.json',
+  );
   const packedIndex = await shardObjectDocument(
     indexDocument,
     stagingDocumentsRoot,
@@ -826,10 +836,11 @@ try {
   for (const sourcePath of recipeMetadata) {
     const documentKey = relativeKey(exportRoot, sourcePath);
     let document = await readJsonDocument(sourcePath, documentKey);
-    if (omitRecipeImages && basename(sourcePath) === 'recipes.json') {
-      if (!Array.isArray(document)) {
-        throw new Error(`${documentKey} must contain a recipe array before image omission.`);
-      }
+    const isRecipeDocument = basename(sourcePath) === 'recipes.json';
+    if (isRecipeDocument) {
+      ({value: document} = await readArrayDocument(exportRoot, document, documentKey));
+    }
+    if (omitRecipeImages && isRecipeDocument) {
       document = document.map(recipe => {
         if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe) || !('img' in recipe)) {
           return recipe;
@@ -852,10 +863,7 @@ try {
       rewrittenAssets,
     );
     let packedDocument = rewritten;
-    if (basename(sourcePath) === 'recipes.json') {
-      if (!Array.isArray(rewritten)) {
-        throw new Error(`${documentKey} must contain a recipe array before sharding.`);
-      }
+    if (isRecipeDocument) {
       packedDocument = await shardArrayDocument(
         rewritten,
         stagingDocumentsRoot,

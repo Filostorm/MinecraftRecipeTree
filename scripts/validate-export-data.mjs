@@ -672,9 +672,6 @@ export async function validateExportData(exportRoot = defaultExportRoot, options
       join(root, ...category.dir.split('/'), 'recipes.json'),
       documentKey,
     );
-    if (forceRawAssets && !Array.isArray(physicalValue)) {
-      throw new Error(`${documentKey} must contain an array in a raw export.`);
-    }
     const resolvedDocument = await readArrayDocument(root, physicalValue, documentKey);
     const expectedPrefix = `${category.dir}/parts/`;
     registerShardPaths(
@@ -987,20 +984,16 @@ export async function validateExportData(exportRoot = defaultExportRoot, options
 
   const indexDocument = await readJsonDocument(join(root, 'index.json'), 'index.json');
   let index = null;
-  if (forceRawAssets && isShardedDocument(indexDocument, 'object')) {
-    fail('index.json must contain a single object in a raw export.');
-  } else {
-    try {
-      const resolvedIndex = await readObjectDocument(root, indexDocument, 'index.json');
-      index = resolvedIndex.value;
-      registerShardPaths(
-        resolvedIndex.shardPaths,
-        /^data\/index\/part-\d+\.json$/,
-        'index.json',
-      );
-    } catch (error) {
-      fail(`index.json shards could not be read: ${error.message}`);
-    }
+  try {
+    const resolvedIndex = await readObjectDocument(root, indexDocument, 'index.json');
+    index = resolvedIndex.value;
+    registerShardPaths(
+      resolvedIndex.shardPaths,
+      /^data\/index\/part-\d+\.json$/,
+      'index.json',
+    );
+  } catch (error) {
+    fail(`index.json shards could not be read: ${error.message}`);
   }
   if (!isRecord(index)) {
     fail('index.json must contain an object keyed by catalog key.');

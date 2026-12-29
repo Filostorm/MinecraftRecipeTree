@@ -182,46 +182,33 @@ final class IncrementalExportCache {
         if (category == null) {
             return new RecipeCategoryCache(new HashMap<>(), List.of());
         }
-        Path recipesFile = reusableFile(category.directory() + "/recipes.json");
-        JsonArray recipes;
-        try (Reader reader = Files.newBufferedReader(recipesFile)) {
-            JsonElement rootElement = JsonParser.parseReader(reader);
-            if (rootElement.isJsonArray()) {
-                recipes = rootElement.getAsJsonArray();
-            } else if (rootElement.isJsonObject()
-                    && rootElement.getAsJsonObject().has("recipes")) {
-                recipes = rootElement.getAsJsonObject().getAsJsonArray("recipes");
-            } else {
-                throw new IOException("Expected a recipe array in " + recipesFile);
-            }
-        }
         Map<String, ArrayDeque<CachedRecipe>> byFingerprint = new HashMap<>();
         java.util.ArrayList<CachedRecipe> allRecipes = new java.util.ArrayList<>();
-        for (JsonElement element : recipes) {
+        ExportJsonShards.readRecipes(root, category.directory(), element -> {
             if (!element.isJsonObject()) {
-                continue;
+                return;
             }
             JsonObject recipe = element.getAsJsonObject();
             if (recipe.has("err") || !recipe.has("img")) {
-                continue;
+                return;
             }
             String image = category.directory() + "/" + recipe.get("img").getAsString();
             if (!Files.isRegularFile(reusableFile(image))) {
-                continue;
+                return;
             }
             String baseImageName = recipe.has("bg") ? recipe.get("bg").getAsString() : null;
             String baseImagePath = baseImageName == null
                     ? null
                     : category.directory() + "/" + baseImageName;
             if (baseImagePath != null && !Files.isRegularFile(reusableFile(baseImagePath))) {
-                continue;
+                return;
             }
             CachedRecipe cachedRecipe = new CachedRecipe(
                     recipe, image, baseImageName, baseImagePath);
             byFingerprint.computeIfAbsent(structuralFingerprint(recipe), ignored -> new ArrayDeque<>())
                     .addLast(cachedRecipe);
             allRecipes.add(cachedRecipe);
-        }
+        });
         return new RecipeCategoryCache(byFingerprint, List.copyOf(allRecipes));
     }
 

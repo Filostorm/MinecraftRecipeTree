@@ -19,7 +19,7 @@ requires one preview PNG for every declared recipe.
 
 ```bash
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ./gradlew test build
-# -> build/libs/jeiexport-1.21.1-neoforge-1.2.0-beta.2.jar
+# -> build/libs/jeiexport-1.21.1-neoforge-1.2.0-beta.3.jar
 ```
 
 ## In-game viewer
@@ -57,7 +57,9 @@ The 1.21.1 port uses NeoForge and JEI 19. The Forge 1.20.1 REI adapter is not in
 Completed compatible exports reuse unchanged icons, recipe previews, mobs, drops, and trades.
 Run `/jeiexport rebuild` for a fresh export. Repeat exports can also produce a sibling
 `jei-exports-update.zip` when the changed payload is small enough. Recipe screenshots can share
-background layers; structured failures are retained in `export-errors.json`.
+background layers; structured failures are retained in `export-errors.json`. Large recipe
+categories and the recipe index are split into bounded JSON parts automatically. When creating
+the full ZIP, include the entire export folder, including all `parts/` and `data/index/` files.
 
 Use `/jeiexport speed <1-3>` to select background, normal, or turbo pacing. The default is 2;
 turbo spends more time on the render thread and can reduce game responsiveness.

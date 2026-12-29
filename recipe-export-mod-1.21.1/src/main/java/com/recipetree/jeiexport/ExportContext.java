@@ -346,6 +346,16 @@ final class ExportContext {
             }
         }
 
+        if (!aborted) {
+            for (var entry : categoriesJson) {
+                String directory = entry.getAsJsonObject().get("dir").getAsString();
+                shardDocument(directory + "/recipes.json", directory + "/parts", ExportJsonShards.Kind.ARRAY);
+            }
+            if (!recipeIndex.isEmpty()) {
+                shardDocument("index.json", "data/index", ExportJsonShards.Kind.OBJECT);
+            }
+        }
+
         List<String> failuresCopy;
         synchronized (failures) {
             failuresCopy = new ArrayList<>(failures);
@@ -444,6 +454,16 @@ final class ExportContext {
             }
             w.endObject();
             w.endObject();
+        }
+    }
+
+    private void shardDocument(String path, String partDirectory, ExportJsonShards.Kind kind)
+            throws IOException {
+        int maxBytes = kind == ExportJsonShards.Kind.ARRAY
+                ? ExportJsonShards.RECIPE_PART_BYTES : ExportJsonShards.MAX_BYTES;
+        int count = ExportJsonShards.split(root, path, partDirectory, kind, maxBytes);
+        if (count > 0) {
+            JeiExportMod.LOGGER.info("[jeiexport] Split {} into {} bounded JSON parts", path, count);
         }
     }
 

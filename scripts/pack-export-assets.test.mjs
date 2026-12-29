@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {access, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -107,6 +107,51 @@ test('exact duplicate WebP assets share one coordinate and are written once', as
     assert.match(stdout, new RegExp(`deduplication saved ${iconBytes.length} bytes`));
   } finally {
     await rm(root, {recursive: true, force: true});
+  }
+});
+
+test('optimizes and repacks exporter-sharded recipes and indexes with previews intact', async t => {
+  for (const omit of [false, true]) {
+    await t.test(omit ? 'original images go to the sidecar' : 'previews are packed', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'recipe-tree-packer-exporter-shards-'));
+      try {
+        await createRawExportFixture(root);
+        const categoryRoot = await addSingleRecipePreview(root);
+        const recipeDocument = join(categoryRoot, 'recipes.json');
+        const indexDocument = join(root, 'index.json');
+        const recipePart = 'recipes/minecraft_crafting/parts/part-000.json';
+        const indexPart = 'data/index/part-000.json';
+        for (const [document, path, kind] of [
+          [recipeDocument, recipePart, 'array'],
+          [indexDocument, indexPart, 'object'],
+        ]) {
+          const bytes = await readFile(document);
+          await mkdir(join(root, path, '..'), {recursive: true});
+          await writeFile(join(root, path), bytes);
+          await writeFile(document, JSON.stringify({
+            format: 'mrt-sharded-json-v1',
+            kind,
+            count: 1,
+            parts: [{path, ...(kind === 'array' ? {start: 0} : {}), count: 1, bytes: bytes.length}],
+          }));
+        }
+        const flags = omit ? ['--omit-recipe-images'] : [];
+        await optimizeFixture(root, flags);
+        const metadata = (await readJson(recipeDocument)).parts[0];
+        assert.equal(metadata.bytes, (await readFile(join(root, recipePart))).length);
+        assert.equal((await readJson(join(root, recipePart)))[0].img, omit ? 'r0.png' : 'r0.webp');
+        await packFixture(root, flags);
+        const [recipe] = await readJson(recipeDocument);
+        assert.equal(recipe.id, 'minecraft:test');
+        if (omit) assert.equal(recipe.img, undefined);
+        else assert.match(recipe.img, /^assets\/s\//);
+        assert.deepEqual(await readJson(indexDocument), {'minecraft:stone': {p: [[0, 0]], u: [[0, 0]]}});
+        assert.equal(await pathIsMissing(join(root, recipePart)), true);
+        assert.equal(await pathIsMissing(join(root, indexPart)), true);
+      } finally {
+        await rm(root, {recursive: true, force: true});
+      }
+    });
   }
 });
 

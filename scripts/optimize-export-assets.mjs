@@ -2,6 +2,7 @@ import {availableParallelism} from 'node:os';
 import {readFile, stat, unlink, writeFile} from 'node:fs/promises';
 import {extname, join, posix, relative, resolve, sep} from 'node:path';
 import sharp from 'sharp';
+import {isShardedDocument, MAX_SHARD_BYTES} from './sharded-documents.mjs';
 import {
   assertRequiredExportDocuments,
   collectFiles,
@@ -213,28 +214,59 @@ const jsonFiles = (await collectFiles(exportRoot)).filter(
   path => extname(path).toLowerCase() === '.json',
 );
 let rewrittenJsonFiles = 0;
+const rewrittenRecipeParts = new Map();
 for (const jsonPath of jsonFiles) {
   try {
     const source = await readFile(jsonPath, 'utf8');
     if (!source.includes('.png')) continue;
     const value = JSON.parse(source);
     const documentKey = relativeKey(exportRoot, jsonPath);
-    await writeFile(
-      jsonPath,
-      `${JSON.stringify(
-        rewritePngReferences(
-          value,
-          documentKey,
-          convertedImageKeys,
-          omission.keys,
-        ),
-      )}\n`,
-    );
+    const recipePart = /^(recipes\/[^/]+)\/parts\/part-\d+\.json$/.exec(documentKey);
+    // Recipe image paths are relative to their category, not to the part on disk.
+    const logicalKey = recipePart ? `${recipePart[1]}/recipes.json` : documentKey;
+    const rewritten = `${JSON.stringify(
+      rewritePngReferences(value, logicalKey, convertedImageKeys, omission.keys),
+    )}\n`;
+    if (rewritten === source) continue;
+    if (recipePart) {
+      const bytes = Buffer.byteLength(rewritten);
+      if (bytes > MAX_SHARD_BYTES) {
+        throw new Error(`Optimized recipe part ${documentKey} exceeds the ${MAX_SHARD_BYTES}-byte limit.`);
+      }
+      const parts = rewrittenRecipeParts.get(logicalKey) ?? new Map();
+      parts.set(documentKey, {before: Buffer.byteLength(source), after: bytes});
+      rewrittenRecipeParts.set(logicalKey, parts);
+    }
+    await writeFile(jsonPath, rewritten);
     rewrittenJsonFiles += 1;
   } catch (error) {
     console.error(`Asset reference rewrite failed for ${jsonPath}`, error);
     throw error;
   }
+}
+
+for (const [logicalKey, changed] of rewrittenRecipeParts) {
+  const path = join(exportRoot, logicalKey);
+  const descriptor = JSON.parse(await readFile(path, 'utf8'));
+  if (!isShardedDocument(descriptor, 'array') || !Array.isArray(descriptor.parts)) {
+    throw new Error(`Optimized recipe parts have no valid descriptor in ${logicalKey}.`);
+  }
+  for (const part of descriptor.parts) {
+    const change = changed.get(part.path);
+    if (!change) continue;
+    if (part.bytes !== change.before) {
+      throw new Error(`${logicalKey} did not declare the original byte size of ${part.path}.`);
+    }
+    part.bytes = change.after;
+    changed.delete(part.path);
+  }
+  if (changed.size) {
+    throw new Error(
+      `${logicalKey} did not enumerate optimized recipe parts: ${[...changed.keys()].join(', ')}.`,
+    );
+  }
+  await writeFile(path, `${JSON.stringify(descriptor)}\n`);
+  rewrittenJsonFiles += 1;
 }
 
 const savedMiB = (inputBytes - outputBytes) / (1024 * 1024);
