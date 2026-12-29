@@ -19,7 +19,7 @@ requires one preview PNG for every declared recipe.
 
 ```bash
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ./gradlew test build
-# -> build/libs/jeiexport-1.21.1-neoforge-1.2.0-beta.2.jar
+# -> build/libs/jeiexport-1.21.1-neoforge-1.2.0-beta.3.jar
 ```
 
 ## In-game viewer

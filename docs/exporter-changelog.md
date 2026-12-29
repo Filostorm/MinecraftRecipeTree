@@ -3,6 +3,35 @@
 This file contains release-ready notes for the Minecraft exporter builds. The generated exporter
 manifest remains the source of truth for downloadable filenames, checksums, and compatibility.
 
+## 2026-12-29
+
+### Account sync with favorite recipes
+
+- Forge 1.20.1: **1.2.0-beta.74**; NeoForge 1.21.1: **1.2.0-beta.3**.
+- Keep your recipe trees in step between the game, the website and the mobile app. Choose
+  Import / Export, then Account sync, then Link account, and approve the short code on the website
+  while signed in. No password is typed in game.
+- Trees sync per modpack and Minecraft version. Trees from your other devices appear in History in
+  every world of that pack.
+- Sync favorite recipes too: a recipe chosen for an item on the website or in the app becomes that
+  item's favorite in game, and the other way round.
+- Send changes a few seconds after an edit. Changes made offline are kept and sent later.
+- Keep both versions when the same tree is edited on two devices at once.
+- Unlink an install in game or under Account on the website; your trees stay in both places.
+
+### Account sync for recipe trees
+
+- Forge HEI/JEI 1.12.2 beta: **1.2.0-beta.129**
+- Keep your recipe trees in step between the game, the website and the mobile app. Choose
+  Import/Export, then Account sync, then Link account, and approve the short code on the website
+  while signed in. No password is typed in game.
+- Trees sync per modpack and Minecraft version. Trees from your other devices appear in History in
+  every world of that pack.
+- Send changes a few seconds after an edit. Changes made offline are kept and sent later.
+- Keep both versions when the same tree is edited on two devices at once.
+- Favorite recipes stay on this install; only trees sync on 1.12.2.
+- Unlink an install in game or under Account on the website; your trees stay in both places.
+
 ## 2026-09-06
 
 ### Compare tree summary lists
