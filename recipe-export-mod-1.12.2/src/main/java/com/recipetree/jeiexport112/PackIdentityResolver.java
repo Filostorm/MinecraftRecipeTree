@@ -87,6 +87,18 @@ final class PackIdentityResolver {
         return null;
     }
 
+    /** The pack's own name from its CurseForge manifest, or null when the install has none. */
+    static String curseForgeManifestName(Path gameDirectory) throws IOException {
+        for (Path candidate : candidates(gameDirectory.toAbsolutePath().normalize(), "minecraftinstance.json")) {
+            if (!existsWithoutFollowingLinks(candidate)) {
+                continue;
+            }
+            JsonObject root = readJsonObject(candidate, JSON_METADATA_LIMIT, "CurseForge metadata");
+            return optionalNestedMetadataString(root, "manifest", "name", candidate);
+        }
+        return null;
+    }
+
     private static String optionalNestedMetadataString(
             JsonObject root, String objectField, String field, Path path) throws IOException {
         if (!root.has(objectField) || root.get(objectField).isJsonNull()) {

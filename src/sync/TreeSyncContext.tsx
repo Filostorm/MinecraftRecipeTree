@@ -11,6 +11,8 @@ import {AppState, Platform} from 'react-native';
 import {useUser} from '../account/UserContext';
 import {accountFetch} from '../account/supabaseClient';
 import {
+  IDLE_POLL_MS,
+  livePollDelay,
   type SyncedTreeSummary,
   TreeSyncEngine,
   type TreeSyncSource,
@@ -108,6 +110,13 @@ async function accountJson(path: string, init?: RequestInit): Promise<Record<str
   return body;
 }
 
+// Outside the provider so its identity never changes: the Account dialog loads the list when it does.
+async function listLinkedDevices(): Promise<LinkedSyncDevice[]> {
+  const body = await accountJson('/api/sync/devices');
+  if (!Array.isArray(body.devices)) throw new Error('Linked devices could not be loaded.');
+  return body.devices as LinkedSyncDevice[];
+}
+
 export function TreeSyncProvider({children}: {children: React.ReactNode}) {
   const {user} = useUser();
   const userId = user?.id ?? null;
@@ -120,6 +129,7 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
   const lastForegroundSync = useRef(0);
   const autoOpened = useRef(new Set<string>());
   const lastLocalEdit = useRef(0);
+  const lastRemoteChange = useRef(0);
   const [openRequest, setOpenRequest] = useState<{treeId: string; nonce: number} | null>(null);
   const [linkCodeDraft, setLinkCodeDraft] = useState('');
   const recordEngineRef = useRef<RecordSyncEngine | null>(null);
@@ -154,6 +164,7 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
         setState(engine.getState());
         const changes = engine.takeRemoteChanges();
         if (changes.length === 0) return;
+        lastRemoteChange.current = Date.now();
         setRemoteChanges(current => {
           const byId = new Map(current.map(change => [change.id, change]));
           for (const change of changes) byId.set(change.id, change);
@@ -203,8 +214,44 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
 
   useEffect(() => {
     if (!userId) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let recordsCheckedAt = Date.now();
+    let returnedAt = Date.now();
+    let stopped = false;
+    const onScreen = () =>
+      Platform.OS === 'web'
+        ? typeof document !== 'undefined' && document.visibilityState === 'visible'
+        : AppState.currentState === 'active';
+    // Checks run only while the app is on screen; returning to it syncs at once and resumes them.
+    const scheduleCheck = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      const engine = engineRef.current;
+      if (!engine || !onScreen()) return;
+      const lastActivity = Math.max(returnedAt, lastLocalEdit.current, lastRemoteChange.current);
+      timer = setTimeout(() => {
+        timer = null;
+        if (!onScreen()) return;
+        const now = Date.now();
+        // Trees are what people watch change; choices and settings can follow within a minute.
+        if (now - recordsCheckedAt >= IDLE_POLL_MS) {
+          recordsCheckedAt = now;
+          void recordEngineRef.current?.sync();
+        }
+        void (engineRef.current?.poll() ?? Promise.resolve()).finally(() => {
+          if (!stopped) scheduleCheck();
+        });
+      }, livePollDelay(engine.getState().status, Date.now() - lastActivity));
+    };
+    const stop = () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+    scheduleCheck();
     const foreground = () => {
       const now = Date.now();
+      returnedAt = now;
+      scheduleCheck();
       if (now - lastForegroundSync.current < FOREGROUND_SYNC_MIN_INTERVAL_MS) return;
       lastForegroundSync.current = now;
       void engineRef.current?.sync();
@@ -214,9 +261,12 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
       const subscription = AppState.addEventListener('change', next => {
         if (next === 'active') foreground();
       });
-      return () => subscription.remove();
+      return () => {
+        stop();
+        subscription.remove();
+      };
     }
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return stop;
     const visible = () => {
       if (document.visibilityState === 'visible') foreground();
     };
@@ -224,6 +274,7 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
     window.addEventListener('focus', foreground);
     window.addEventListener('online', foreground);
     return () => {
+      stop();
       document.removeEventListener('visibilitychange', visible);
       window.removeEventListener('focus', foreground);
       window.removeEventListener('online', foreground);
@@ -349,11 +400,7 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
           body: JSON.stringify({userCode: code}),
         });
       },
-      async listDevices() {
-        const body = await accountJson('/api/sync/devices');
-        if (!Array.isArray(body.devices)) throw new Error('Linked devices could not be loaded.');
-        return body.devices as LinkedSyncDevice[];
-      },
+      listDevices: listLinkedDevices,
       async removeDevice(deviceId) {
         await accountJson(`/api/sync/devices/${encodeURIComponent(deviceId)}`, {method: 'DELETE'});
       },

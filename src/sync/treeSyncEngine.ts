@@ -123,6 +123,17 @@ function canonical(value: unknown): unknown {
  * the timestamp, the publication it was resolved against, and per-publication recipe indexes.
  * Two serializations with the same fingerprint must never cause an upload.
  */
+/** How often a visible screen looks for changes made in Minecraft or on another device. */
+export const LIVE_POLL_MS = 10_000;
+/** Slower checks while the connection fails, or once nothing has changed for a while. */
+export const IDLE_POLL_MS = 60_000;
+const IDLE_AFTER_MS = 10 * 60_000;
+
+export function livePollDelay(status: TreeSyncStatus, quietForMs: number): number {
+  if (status === 'offline' || status === 'error') return IDLE_POLL_MS;
+  return quietForMs >= IDLE_AFTER_MS ? IDLE_POLL_MS : LIVE_POLL_MS;
+}
+
 export function portableTreeFingerprint(document: unknown): string {
   if (!isRecord(document) || !Array.isArray(document.selections)) {
     throw new Error('Only a portable recipe tree can be fingerprinted.');
@@ -535,7 +546,11 @@ export class TreeSyncEngine {
       this.clearTimer(this.timer);
       this.timer = null;
     }
-    this.running = this.runSync().finally(() => {
+    return this.start(false);
+  }
+
+  private start(quiet: boolean): Promise<void> {
+    this.running = this.runSync(quiet).finally(() => {
       this.running = null;
       if (this.rerun && !this.disposed) {
         this.rerun = false;
@@ -545,9 +560,23 @@ export class TreeSyncEngine {
     return this.running;
   }
 
-  private async runSync(): Promise<void> {
-    this.status = 'syncing';
-    this.changed();
+  /**
+   * Look for changes made elsewhere while a tree is on screen. Nothing is announced unless
+   * something arrived or the connection state changed, so a check every few seconds neither
+   * flashes "Syncing…" nor redraws the app. Unsent edits already have their own upload scheduled.
+   */
+  poll(): Promise<void> {
+    if (this.disposed || this.running || this.timer !== null) return Promise.resolve();
+    if (Object.keys(this.stored.pending).length > 0) return this.sync();
+    return this.start(true);
+  }
+
+  private async runSync(quiet: boolean): Promise<void> {
+    const before = {status: this.status, message: this.message, synced: this.lastSyncedAt !== null};
+    if (!quiet) {
+      this.status = 'syncing';
+      this.changed();
+    }
     try {
       await this.push();
       await this.pull();
@@ -576,7 +605,14 @@ export class TreeSyncEngine {
         this.schedule(delay);
       }
     } finally {
-      this.changed();
+      if (
+        !quiet ||
+        this.status !== before.status ||
+        this.message !== before.message ||
+        !before.synced
+      ) {
+        this.changed();
+      }
     }
   }
 
@@ -738,9 +774,11 @@ export class TreeSyncEngine {
           this.stored.summaries[summary.id] = kept;
         }
       }
-      this.stored.cursor = body.cursor;
-      this.save();
-      this.changed();
+      if (body.trees.length > 0 || body.cursor !== this.stored.cursor) {
+        this.stored.cursor = body.cursor;
+        this.save();
+        this.changed();
+      }
       if (!body.more) return;
     }
     throw new Error('The account tree list did not finish; it will be retried.');

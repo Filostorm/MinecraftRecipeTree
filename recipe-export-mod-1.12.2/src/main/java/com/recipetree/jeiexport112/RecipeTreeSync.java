@@ -53,6 +53,7 @@ final class RecipeTreeSync {
     private static final Gson GSON = new GsonBuilder().create();
     static final int PUSH_BATCH = 8;
     static final long PUSH_DEBOUNCE_MS = 3_000;
+    private static final long OFFLINE_CHECK_MILLIS = 60_000;
     private static final long[] RETRY_DELAYS_MS = {15_000, 60_000, 300_000};
     private static final long TOMBSTONE_RETENTION_MS = 180L * 24 * 60 * 60 * 1000;
     private static final int MAX_ROUNDS = 64;
@@ -247,6 +248,7 @@ final class RecipeTreeSync {
     private Phase phase;
     private String message;
     private long lastSyncedAt;
+    private long lastAttemptAt;
     private boolean running;
     private boolean rerun;
     private int failures;
@@ -432,7 +434,11 @@ final class RecipeTreeSync {
     }
 
     synchronized void requestSyncIfStale(long olderThanMillis) {
-        if (stored.token != null && clock.getAsLong() - lastSyncedAt >= olderThanMillis) schedule(0);
+        long now = clock.getAsLong();
+        if (stored.token == null || running || now - lastSyncedAt < olderThanMillis) return;
+        // An unreachable account is tried again once a minute, not on every check.
+        if (failures > 0 && now - lastAttemptAt < OFFLINE_CHECK_MILLIS) return;
+        schedule(0);
     }
 
     /** Forgets the account on this install. Trees already in the world histories stay. */
@@ -635,6 +641,7 @@ final class RecipeTreeSync {
             }
             running = true;
             phase = Phase.SYNCING;
+            lastAttemptAt = clock.getAsLong();
             token = stored.token;
         }
         boolean again = false;

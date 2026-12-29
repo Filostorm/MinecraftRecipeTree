@@ -56,6 +56,7 @@ public class PackIdentityResolverTest {
 
         PackIdentity identity = PackIdentityResolver.resolve(gameDirectory, null, null);
 
+        assertEquals("Meatballcraft", PackIdentityResolver.curseForgeManifestName(gameDirectory));
         assertEquals("MeatballCraft Dimensional Ascension", identity.name);
         assertEquals("prerelease-0.18.5-hotfix2", identity.version);
         assertEquals("curseforge", identity.source);

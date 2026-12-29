@@ -5,6 +5,7 @@ import {sqliteD1} from '../../worker/testD1.mjs';
 import {TEST_ORIGIN, supabaseTestAuthentication} from '../../worker/testSupabaseAuth.mjs';
 import {
   TreeSyncEngine,
+  livePollDelay,
   portableTreeFingerprint,
   treeSyncStorageKey,
 } from './treeSyncEngine.ts';
@@ -368,4 +369,45 @@ test('a tree the app opened by itself reaches the account only once it is edited
   assert.equal(saved.tree_id, starter);
   assert.equal(relaunched.engine.appliedRevision(starter), saved.revision);
   sql.close();
+});
+
+test('a regular check is silent until something changes, and brings in other devices\' edits', async () => {
+  const {device, network, sql} = account();
+  const game = device('web');
+  const phone = device('ios');
+  await phone.engine.sync();
+  phone.changes.count = 0;
+  network.requests = 0;
+  await phone.engine.poll();
+  assert.deepEqual([phone.changes.count, network.requests], [0, 1], 'nothing new: one request, no redraw');
+
+  const id = randomUUID();
+  game.engine.noteLocal(id, tree('item|piston', [['a']]));
+  await game.engine.sync();
+  await phone.engine.poll();
+  assert.ok(phone.changes.count > 0);
+  assert.deepEqual(phone.engine.takeRemoteChanges().map(change => change.id), [id]);
+
+  network.online = false;
+  await phone.engine.poll();
+  assert.equal(phone.engine.getState().status, 'offline');
+  phone.changes.count = 0;
+  await phone.engine.poll();
+  assert.equal(phone.changes.count, 0, 'still offline is not news');
+  network.online = true;
+  await phone.engine.poll();
+  assert.deepEqual([phone.engine.getState().status, phone.changes.count], ['idle', 1]);
+
+  // A waiting edit already has its upload scheduled; a check must not cut its quiet period short.
+  phone.engine.noteLocal(randomUUID(), tree('item|torch', [['t']]));
+  network.requests = 0;
+  await phone.engine.poll();
+  assert.equal(network.requests, 0);
+  sql.close();
+});
+
+test('checks slow down when idle or offline', () => {
+  assert.equal(livePollDelay('idle', 0), 10_000);
+  assert.equal(livePollDelay('idle', 11 * 60_000), 60_000);
+  assert.equal(livePollDelay('offline', 0), 60_000);
 });

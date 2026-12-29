@@ -247,4 +247,24 @@ public class RecipeTreeSyncDocumentsTest {
             throw new AssertionError(impossible);
         }
     }
+
+    @Test
+    public void packNamesMatchHoweverTheyAreWritten() {
+        assertTrue(RecipeTreeSyncDocuments.samePack("MeatballCraft", "Meatballcraft"));
+        assertTrue(RecipeTreeSyncDocuments.samePack("Epoch: Genesis", "EpochGenesis"));
+        assertFalse(RecipeTreeSyncDocuments.samePack("Multiblock Madness", "Multiblock Madness 2"));
+        assertFalse(RecipeTreeSyncDocuments.samePack("All the Mods 10", "All the Mods 10 - To the Sky"));
+    }
+
+    @Test
+    public void decoratedLauncherTitlesSyncUnderThePacksOwnName() {
+        assertEquals("Meatballcraft", RecipeTreeSyncDocuments.publishedPackName(
+                "MeatballCraft Dimensional Ascension", "Meatballcraft"));
+        assertEquals("All the Mods 9", RecipeTreeSyncDocuments.publishedPackName(
+                "All the Mods 9 - ATM9", "All the Mods 9"));
+        assertEquals("Multiblock Madness 2", RecipeTreeSyncDocuments.publishedPackName(
+                "Multiblock Madness 2", "MBM18"));
+        assertEquals("All the Mods 10", RecipeTreeSyncDocuments.publishedPackName("All the Mods 10", "All the Mods 1"));
+        assertEquals("My Pack", RecipeTreeSyncDocuments.publishedPackName("My Pack", null));
+    }
 }

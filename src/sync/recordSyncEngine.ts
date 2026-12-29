@@ -14,7 +14,9 @@
  * The file has no React or React Native imports so it runs under `node --test`.
  */
 
-export const RECORD_SYNC_STORAGE_VERSION = 1;
+import {packNameKey} from '../data/packName.ts';
+
+export const RECORD_SYNC_STORAGE_VERSION = 2;
 const MAX_PUSH_CHANGES = 40;
 const PUSH_DEBOUNCE_MS = 1500;
 const RETRY_DELAYS_MS = [15_000, 60_000, 300_000] as const;
@@ -121,7 +123,7 @@ export function recordSyncStorageKey(userId: string): string {
 }
 
 function choiceId(pack: PackIdentity, itemKey: string): string {
-  return ['c', pack.minecraftVersion, pack.name, itemKey].join(SEPARATOR);
+  return ['c', pack.minecraftVersion, packNameKey(pack.name), itemKey].join(SEPARATOR);
 }
 
 function settingId(key: string): string {
@@ -129,7 +131,7 @@ function settingId(key: string): string {
 }
 
 function packPrefix(pack: PackIdentity): string {
-  return ['c', pack.minecraftVersion, pack.name, ''].join(SEPARATOR);
+  return ['c', pack.minecraftVersion, packNameKey(pack.name), ''].join(SEPARATOR);
 }
 
 function canonicalChoice(value: ChoiceValue): string {

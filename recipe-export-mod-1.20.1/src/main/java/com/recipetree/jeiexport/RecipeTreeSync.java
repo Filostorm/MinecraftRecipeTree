@@ -54,6 +54,8 @@ final class RecipeTreeSync {
     private static final Gson GSON = new GsonBuilder().create();
     static final int PUSH_BATCH = 8;
     static final long PUSH_DEBOUNCE_MS = 3_000;
+    private static final long OFFLINE_CHECK_MILLIS = 60_000;
+    private static final long CHOICE_CHECK_MILLIS = 60_000;
     static final int CHOICE_BATCH = 40;
     static final long CHOICE_DEBOUNCE_MS = 1_500;
     private static final int MAX_RECIPE_KEY = 1024;
@@ -175,6 +177,9 @@ final class RecipeTreeSync {
     private Phase phase;
     private String message;
     private long lastSyncedAt;
+    private long lastAttemptAt;
+    private long choicesCheckedAt;
+    private boolean treesOnly;
     private boolean running;
     private boolean rerun;
     private int failures;
@@ -442,11 +447,18 @@ final class RecipeTreeSync {
     }
 
     synchronized void requestSync() {
+        treesOnly = false;
         if (stored.token != null) schedule(0);
     }
 
     synchronized void requestSyncIfStale(long olderThanMillis) {
-        if (stored.token != null && clock.getAsLong() - lastSyncedAt >= olderThanMillis) schedule(0);
+        long now = clock.getAsLong();
+        if (stored.token == null || running || now - lastSyncedAt < olderThanMillis) return;
+        // An unreachable account is tried again once a minute, not on every check.
+        if (failures > 0 && now - lastAttemptAt < OFFLINE_CHECK_MILLIS) return;
+        // Open trees are checked every few seconds; favorites chosen elsewhere are fetched each minute.
+        treesOnly = now - choicesCheckedAt < CHOICE_CHECK_MILLIS;
+        schedule(0);
     }
 
     /** Forgets the account on this install. Trees already in the world histories stay. */
@@ -622,6 +634,7 @@ final class RecipeTreeSync {
     /** One upload-then-download pass. Runs on the executor; tests call it directly. */
     void sync() {
         String token;
+        boolean choicesToo;
         synchronized (this) {
             if (stored.token == null) return;
             if (running) {
@@ -630,13 +643,16 @@ final class RecipeTreeSync {
             }
             running = true;
             phase = Phase.SYNCING;
+            lastAttemptAt = clock.getAsLong();
+            choicesToo = !treesOnly || !stored.choiceOutbox.isEmpty();
+            treesOnly = false;
             token = stored.token;
         }
         boolean again = false;
         try {
             push(token);
             pull(token);
-            syncChoices(token);
+            if (choicesToo) syncChoices(token);
             synchronized (this) {
                 phase = Phase.IDLE;
                 failures = 0;
@@ -851,6 +867,7 @@ final class RecipeTreeSync {
             pushChoices(token);
             pullChoices(token);
             synchronized (this) {
+                choicesCheckedAt = clock.getAsLong();
                 if (message != null && message.startsWith("Recipe choices")) message = null;
             }
         } catch (IllegalStateException refused) {
@@ -966,7 +983,7 @@ final class RecipeTreeSync {
                 || !remote.has("pack") || !remote.get("pack").isJsonObject()) return false;
         JsonObject pack = remote.getAsJsonObject("pack");
         if (!minecraftVersion.equals(optionalString(pack, "minecraftVersion"))
-                || !packName.equals(optionalString(pack, "name"))) return false;
+                || !RecipeTreeSyncDocuments.samePack(packName, optionalString(pack, "name"))) return false;
         String itemKey = optionalString(remote, "itemKey");
         if (itemKey == null || itemKey.isEmpty()) return false;
         long revision = remote.get("revision").getAsLong();

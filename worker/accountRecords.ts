@@ -1,3 +1,4 @@
+import {packNameKey} from '../src/data/packName.ts';
 import {type D1Database, noStoreJson} from './datasetRuntime.ts';
 
 /**
@@ -138,7 +139,8 @@ function parseChange(value: unknown, index: number, caller: RecordCaller): Recor
     }
     return {
       kind: 'choice',
-      key: [pack.minecraftVersion, pack.name, value.itemKey].join(KEY_SEPARATOR),
+      // The website and the mods may spell one pack differently; they must share one record.
+      key: [pack.minecraftVersion, packNameKey(pack.name), value.itemKey].join(KEY_SEPARATOR),
       value: value.value === null ? null : JSON.stringify(normalizeChoiceValue(value.value)),
     };
   }

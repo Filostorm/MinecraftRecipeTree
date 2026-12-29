@@ -16,6 +16,8 @@ manifest remains the source of truth for downloadable filenames, checksums, and 
 - Sync favorite recipes too: a recipe chosen for an item on the website or in the app becomes that
   item's favorite in game, and the other way round.
 - Send changes a few seconds after an edit. Changes made offline are kept and sent later.
+- An open recipe tree updates by itself, usually within ten seconds of a change elsewhere.
+- Match the website's pack even when the launcher adds words or changes capitals in the pack name.
 - Keep both versions when the same tree is edited on two devices at once.
 - Unlink an install in game or under Account on the website; your trees stay in both places.
 
@@ -28,6 +30,8 @@ manifest remains the source of truth for downloadable filenames, checksums, and 
 - Trees sync per modpack and Minecraft version. Trees from your other devices appear in History in
   every world of that pack.
 - Send changes a few seconds after an edit. Changes made offline are kept and sent later.
+- An open recipe tree updates by itself, usually within ten seconds of a change elsewhere.
+- Match the website's pack even when the launcher adds words or changes capitals in the pack name.
 - Keep both versions when the same tree is edited on two devices at once.
 - Favorite recipes stay on this install; only trees sync on 1.12.2.
 - Unlink an install in game or under Account on the website; your trees stay in both places.

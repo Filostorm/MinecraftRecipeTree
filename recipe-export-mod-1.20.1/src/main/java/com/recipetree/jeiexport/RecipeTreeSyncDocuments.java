@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -136,7 +137,41 @@ final class RecipeTreeSyncDocuments {
         JsonObject pack = document.getAsJsonObject("pack");
         if (!minecraftVersion.equals(optionalText(pack, "minecraftVersion"))) return false;
         String name = optionalText(pack, "name");
-        return name == null || name.equals(packName);
+        return name == null || samePack(name, packName);
+    }
+
+    /**
+     * One pack is written several ways ("MeatballCraft", "Meatballcraft"); letters and digits
+     * identify it. The website applies the same rule in src/data/packName.ts, so change both.
+     */
+    static String packKey(String name) {
+        String key = name.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "");
+        return key.isEmpty() ? name.trim() : key;
+    }
+
+    static boolean samePack(String left, String right) {
+        return left != null && right != null && packKey(left).equals(packKey(right));
+    }
+
+    /**
+     * The name to sync a CurseForge install under. Launchers decorate the title ("MeatballCraft
+     * Dimensional Ascension") while the pack's manifest holds its own name ("Meatballcraft"), which is
+     * what the website lists. A manifest name the title does not start with is some internal label.
+     */
+    static String publishedPackName(String title, String manifestName) {
+        if (manifestName == null) return title;
+        String[] full = words(title);
+        String[] name = words(manifestName);
+        if (name.length == 0 || name.length > full.length) return title;
+        for (int index = 0; index < name.length; index++) {
+            if (!name[index].equals(full[index])) return title;
+        }
+        return manifestName.trim();
+    }
+
+    private static String[] words(String name) {
+        String spaced = name.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        return spaced.isEmpty() ? new String[0] : spaced.split(" ");
     }
 
     static boolean isIngredientTree(JsonObject document) {

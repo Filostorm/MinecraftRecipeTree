@@ -59,8 +59,8 @@ The key is configurable under Minecraft's **Controls → Recipe Tree** category.
 - saves the most recent plan for each target locally in `config/recipe-tree-plans.json`.
 
 JEI recipe queries remain lazy and bounded, keeping the normal game loop independent from large JEI
-recipe catalogs. Account sync is not part of this first release; the local plan file is the migration
-boundary for a later opt-in sync service.
+recipe catalogs. Account sync is opt-in (Import / Export, then Account sync); without a linked account,
+plans stay in the local plan file.
 
 The portable format and compatibility limits are documented in
 [`docs/portable-recipe-trees.md`](../docs/portable-recipe-trees.md).

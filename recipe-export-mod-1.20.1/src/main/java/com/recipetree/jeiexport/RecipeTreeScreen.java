@@ -208,8 +208,8 @@ public final class RecipeTreeScreen extends Screen {
     private String syncTreeId;
     private long seenSyncUpdates = -1;
     private int syncPollTicks;
-    /** While the tree is on screen the account is checked for changes about once a minute. */
-    private static final int SYNC_POLL_TICKS = 1200;
+    /** While the tree is on screen the account is checked for changes every ten seconds. */
+    private static final int SYNC_POLL_TICKS = 200;
 
     public RecipeTreeScreen(ItemStack target, IJeiRuntime runtime) {
         this(target, runtime, List.of(target.copyWithCount(1)), false, null, new OutputHistory(runtime), true);

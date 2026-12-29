@@ -156,6 +156,30 @@ public final class PackIdentityResolver {
         return identityFromFields(path, names, versions, "curseforge", diagnostics);
     }
 
+    /** The pack's own name from its CurseForge manifest, or null when the install has none. */
+    @Nullable
+    static String curseForgeManifestName(Path gameDirectory) {
+        Path root = gameDirectory.toAbsolutePath().normalize();
+        List<Path> paths = new ArrayList<>();
+        paths.add(root.resolve("minecraftinstance.json"));
+        if (isDotMinecraftDirectory(root) && root.getParent() != null) {
+            paths.add(root.getParent().resolve("minecraftinstance.json"));
+        }
+        for (Path path : paths) {
+            try {
+                JsonObject metadata = readJsonObject(path);
+                if (!metadata.has("manifest") || !metadata.get("manifest").isJsonObject()) return null;
+                JsonElement name = metadata.getAsJsonObject("manifest").get("name");
+                if (name == null || !name.isJsonPrimitive() || !name.getAsJsonPrimitive().isString()) return null;
+                // PackIdentity applies the same limits to every name that leaves this install.
+                return new PackIdentity(name.getAsString(), null, "curseforge").name();
+            } catch (IOException | RuntimeException | StackOverflowError unavailable) {
+                // Not this location, or unusable metadata; the resolved title still identifies the pack.
+            }
+        }
+        return null;
+    }
+
     private static Optional<PackIdentity> readModrinth(Path path, Diagnostics diagnostics) throws IOException {
         JsonObject root = readJsonObject(path);
         List<FieldValue> names = jsonValues(root, path, diagnostics, false, field("name"));

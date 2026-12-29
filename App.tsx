@@ -913,7 +913,17 @@ function Shell({
           syncedTreeOpeningRef.current = false;
         });
     };
-    if (syncedTreeOpenRequest) {
+    const requestedTree = syncedTreeOpenRequest
+      ? treeSyncState.trees.find(tree => tree.id === syncedTreeOpenRequest.treeId)
+      : undefined;
+    // A tree from another pack waits here while that pack loads, and opens on its screen.
+    const openHere =
+      !requestedTree ||
+      portableTreeBelongsToPack(
+        {minecraftVersion: requestedTree.minecraftVersion, name: requestedTree.packName},
+        data.descriptor,
+      );
+    if (syncedTreeOpenRequest && openHere) {
       treeSync.clearOpenRequest();
       treeSync.dismissRemoteChanges([syncedTreeOpenRequest.treeId]);
       run(syncedTreeOpenRequest.treeId, true, true);
