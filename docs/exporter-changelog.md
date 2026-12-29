@@ -21,6 +21,14 @@ manifest remains the source of truth for downloadable filenames, checksums, and 
 - Keep both versions when the same tree is edited on two devices at once.
 - Unlink an install in game or under Account on the website; your trees stay in both places.
 
+### Split large 1.21.1 exports
+
+- NeoForge 1.21.1: **1.2.0-beta.3**
+- Write very large recipe categories and the recipe index as several smaller JSON files, so exports
+  from large packs stay within the website's per-file import limit.
+- When creating a ZIP by hand, include the whole export folder, with every `parts/` folder and
+  `data/index/`.
+
 ### Account sync for recipe trees
 
 - Forge HEI/JEI 1.12.2 beta: **1.2.0-beta.129**
