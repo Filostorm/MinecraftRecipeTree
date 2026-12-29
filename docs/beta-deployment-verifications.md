@@ -122,3 +122,24 @@ with 401. A hashed application asset returned 200 with immutable caching, and `/
 The beta Worker has its own D1 database, so trees synced on beta stay separate from production. The
 signed-in Account section, link approval, the mobile app (production API only) and a running game were
 not exercised. Production was not changed.
+
+## 2026-12-29 — Live account sync and split 1.21.1 exports
+
+- Application commit: `eae03d0`
+- Cloudflare Worker version: `77a07570-d651-4983-9202-9dd0e057663f`
+- URL: `https://minecraft-recipe-tree-beta.gtjoe51.workers.dev`
+
+Before deployment the sync (50), accounts (44), data (592), iOS (38), mobile-usability (24),
+multiblock (31) and recipe-stage (8) suites, 66 packaging, uploader and Worker tests, TypeScript, and
+the 1.21.1 mod build (116 tests) passed on the merged commit.
+
+A fresh browser tab hydrated and loaded MeatballCraft. All 37 assets referenced by the page returned
+200, a hashed asset was served with immutable caching, and `/api/datasets` returned
+`X-MRT-Beta-Data-Origin: https://minecraftrecipetree.craftsmannsoftware.com`. `/api/sync/trees` and
+`/api/sync/records` answered 401 unauthenticated, and `/link?code=abcd-2345` redirected to
+`/?link=ABCD-2345`.
+
+The first load logged one 404 that did not recur. The in-app test browser could not register
+`/local-pack-sw.js` ("An unknown error occurred when fetching the script"); it failed the same way on
+production before this release with a byte-identical script that returns 200, so it was not treated as
+a regression. Signed-in use was not exercised on beta.

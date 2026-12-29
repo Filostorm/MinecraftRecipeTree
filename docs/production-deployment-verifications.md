@@ -1,5 +1,33 @@
 # Production deployment verifications
 
+## 2026-12-29 — account sync, live updates and split 1.21.1 exports
+
+- Application commit: `eae03d0` (`main` fast-forwarded from `fca3bec`)
+- Standalone Worker version: `925737e0-638c-4c32-b6e1-ef23ab293a32`
+- Rollback Worker version: `37600865-faa0-4376-a0ee-7b95965c23d0`
+- Canonical URL: `https://minecraftrecipetree.craftsmannsoftware.com/`
+
+Passed:
+
+- The same commit was verified on beta first. Production bindings, variables and the seven secrets
+  are unchanged.
+- The canonical homepage, `/api/datasets`, `/api/modpacks`, `/publish` and `/api/donations` returned
+  `200`. The Vinext bootstrap import and all 37 referenced assets resolved from the canonical hostname,
+  and `X-Craftsmann-Worker-Origin` named the standalone Worker.
+- A fresh browser tab hydrated MeatballCraft; `/link?code=` opened Sign in with no failed resources.
+- `/api/sync/trees`, `/records` and `/devices` changed from `404` to `401`; an invalid device token was
+  refused. `POST /api/sync/link/start` issued a code, and the account sync tables now exist in D1.
+- The iPhone app (Release build) opened on a physical device and loaded MeatballCraft.
+
+Checked without writing data:
+
+- Dataset upload refused a missing and a wrong token (`401`), feedback refused an empty submission
+  (`400`) and an unauthenticated inbox read (`401`), and failure reporting refused a request that did
+  not come from the mod (`403`). Successful uploads, feedback and failure reports were not submitted;
+  their handlers did not change in this release.
+
+Not yet run: signed-in sync on production from the website, the iPhone app or a linked game.
+
 ## 2026-08-31 — favorites, graph workflows, EMC rendering, and Forge 1.12 viewer
 
 - Application commit: `9fb54d31f484f190f90a1f920e6c5e1d950d4890`

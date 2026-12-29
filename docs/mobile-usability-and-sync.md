@@ -140,9 +140,9 @@ not against beta or production.
   sent by a script using the site's sync engine.
 - Pass, in the browser: trees from four packs listed by pack, and opening another pack's tree switched
   packs and loaded it.
-- Not yet run: the phone app (it talks only to production, which does not serve account sync yet),
-  two signed-in browsers, expired sessions, account switching during an upload, a publication change,
-  and any of this on beta.
+- Deployed to beta and production on 2026-12-29 (see the deployment verification logs).
+- Not yet run: signed-in sync in the phone app or on the deployed sites, two signed-in browsers,
+  expired sessions, account switching during an upload, and a publication change.
 - Known rough edges: after an install is removed on the site, the game says to link again but the
   player must first choose **Unlink this install**; unlinking in game leaves the install listed under
   Account until it is removed there.
