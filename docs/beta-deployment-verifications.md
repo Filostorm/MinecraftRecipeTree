@@ -168,3 +168,23 @@ yet.
 
 Not exercised: a completed Google or Apple sign-in, an account carrying codes to a second browser, and the
 Resources tab. Production was not changed.
+
+## 2026-12-30 — One sync code per pack, tree links and shared mod text
+
+- Application commit: `10d26cd` (deployed from the same files just before they were committed)
+- Cloudflare Worker version: `9b077c84-298b-420a-929c-fb189b9717cb`
+- Rollback version: `419d1894-6068-435d-9e70-a7cb880545a1`
+- URL: `https://minecraft-recipe-tree-beta.gtjoe51.workers.dev`
+
+Before deployment the data, graph, sync, accounts, iOS, mobile, recipe stage, import and donation suites,
+TypeScript, and the 1.12.2, 1.20.1 and 1.21.1 mod tests passed.
+
+A fresh signed-out browser opened a tree link at `/t/<code>` with its recipes and amounts, then followed
+`/link?code=<code>` with a code made without a world name, connected without an account and synced a tree.
+A hashed asset and `/publish` returned 200, and `/api/datasets` returned
+`X-MRT-Beta-Data-Origin: https://minecraftrecipetree.craftsmannsoftware.com`.
+
+Real 1.12.2, 1.20.1 and 1.21.1 games were checked against a local copy of the site, not beta: sync codes, tree
+links and pack export in all three, and comparison in 1.12.2 and 1.21.1. A 1.12.2 export imported in full.
+
+Not exercised: the game buttons that open a browser or folder, and the phone app. Production was not changed.
