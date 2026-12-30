@@ -52,8 +52,9 @@ Expo 56 does not set up. `plugins/withSceneLifecycle.cjs` adds it to the generat
   on-device check.
 - Authenticated requests attach the session only to the canonical Recipe Tree `/api/`
   origin. The existing API's Origin requirement is also supplied by the native client.
-- Settings lists public published packs. Downloaded copies are scoped to the signed-in
-  account **on this device**; this is not a new cloud pack-storage service.
+- Settings lists public published packs, and downloading needs no account. Copies saved while
+  signed in belong to that account **on this device**; copies saved without signing in stay
+  available to everyone who signs in on the phone. This is not a cloud pack-storage service.
 - Downloads traverse the viewer's complete JSON/shard graph and retrieve bounded image
   packs. Preview manifests bind the exact dataset and preview identities, sizes and hashes.
   A staging directory becomes selectable only when every requested file is saved.

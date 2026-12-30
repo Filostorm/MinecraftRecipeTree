@@ -43,13 +43,14 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
   const [downloads, setDownloads] = useState<ReturnType<typeof listDownloads>>([]);
   const activeDownload = useRef<AbortController | null>(null);
   const busy = useRef(false);
+  const downloadOwner = account.user?.id ?? null;
 
   useEffect(() => () => activeDownload.current?.abort(new Error('Download stopped because the viewer closed.')), []);
   useEffect(() => {
     activeDownload.current?.abort(new Error('The account changed.'));
     setEditingName(false);
     setError(null);
-    try {setDownloads(account.user ? listDownloads(account.user.id) : []);}
+    try {setDownloads(listDownloads(downloadOwner));}
     catch (cause) {
       console.error('Downloaded library could not be read.', cause);
       setDownloads([]);
@@ -59,7 +60,7 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
   useEffect(() => {setName(account.user?.displayName ?? '');}, [account.user?.displayName]);
 
   const refresh = () => {
-    setDownloads(account.user ? listDownloads(account.user.id) : []);
+    setDownloads(listDownloads(downloadOwner));
     catalog.refreshLocal();
   };
   const run = (operation: () => Promise<void>) => {
@@ -122,65 +123,55 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
 
       <View style={s.sectionHeading}>
         <Text style={s.sectionTitle} accessibilityRole="header">Downloads</Text>
-        {account.user && <Text style={s.meta}>{downloads.length} saved · {formatBytes(totalBytes)}</Text>}
+        <Text style={s.meta}>{downloads.length} saved · {formatBytes(totalBytes)}</Text>
       </View>
-      {!account.user ? (
-        <View style={s.card}>
-          <Text style={s.title}>Take your packs offline</Text>
-          <Text style={s.detail}>Sign in above to save recipes, icons and previews on this iPhone.</Text>
-        </View>
-      ) : (
-        <>
-          <Text style={s.sectionNote}>Keep the app open while downloading. Large packs are best saved over Wi-Fi.</Text>
-          {downloadName && (
-            <View style={s.card} accessibilityLiveRegion="polite">
-              <View style={s.accountHeader}>
-                <ActivityIndicator color={theme.accent} />
-                <View style={s.grow}>
-                  <Text style={s.title}>Downloading {downloadName}</Text>
-                  <Text style={s.detail}>{progress ? `${formatBytes(progress.bytes)} · ${progress.files} files saved` : 'Preparing download…'}</Text>
-                </View>
-                <Action label="Cancel" onPress={() => activeDownload.current?.abort(new Error('Download cancelled. No partial pack was saved.'))} />
-              </View>
+      <Text style={s.sectionNote}>Keep the app open while downloading. Large packs are best saved over Wi-Fi.</Text>
+      {downloadName && (
+        <View style={s.card} accessibilityLiveRegion="polite">
+          <View style={s.accountHeader}>
+            <ActivityIndicator color={theme.accent} />
+            <View style={s.grow}>
+              <Text style={s.title}>Downloading {downloadName}</Text>
+              <Text style={s.detail}>{progress ? `${formatBytes(progress.bytes)} · ${progress.files} files saved` : 'Preparing download…'}</Text>
             </View>
-          )}
-          <View style={s.list}>
-            {datasets.map((descriptor, index) => {
-              const saved = downloads.find(entry => entry.descriptor.publicationId === descriptor.publicationId && entry.descriptor.previewAssetSetId === descriptor.previewAssetSetId);
-              return (
-                <View key={descriptor.slug} style={[s.packRow, index > 0 && s.separator]}>
-                  <PackIcon dataset={descriptor} size={40} />
-                  <View style={s.grow}>
-                    <Text style={s.title}>{descriptor.displayName}</Text>
-                    <Text style={s.detail}>{descriptor.packVersion}{saved ? ` · ${formatBytes(saved.bytes)}` : ''}</Text>
-                    {saved && <Text style={s.saved}>Available offline</Text>}
-                  </View>
-                  <Action label={saved ? 'Open' : '↓'} accessibilityLabel={saved ? `Open downloaded ${descriptor.displayName}` : `Download ${descriptor.displayName}`} disabled={pending} onPress={() => {
-                    if (saved) {catalog.select(descriptor.slug); onClose(); return;}
-                    Alert.alert(`Download ${descriptor.displayName}?`, 'Save this complete pack on your iPhone. Large packs can use over 1 GB of storage and mobile data.', [
-                      {text: 'Cancel', style: 'cancel'},
-                      {text: 'Download', onPress: () => run(async () => {
-                        if (!account.user) throw new Error('Sign in before downloading a pack.');
-                        const request = new AbortController();
-                        activeDownload.current = request;
-                        setDownloadName(descriptor.displayName);
-                        setProgress(null);
-                        await saveDownload(account.user.id, descriptor, request.signal, setProgress);
-                        refresh();
-                      })},
-                    ]);
-                  }} />
-                  {saved && <Action label="×" accessibilityLabel={`Remove ${descriptor.displayName} download`} disabled={pending} destructive onPress={() => Alert.alert('Remove download?', 'The online pack will still be available.', [
-                    {text: 'Cancel', style: 'cancel'},
-                    {text: 'Remove', style: 'destructive', onPress: () => run(async () => {if (account.user) removeDownload(account.user.id, descriptor); refresh();})},
-                  ])} />}
-                </View>
-              );
-            })}
-            {datasets.length === 0 && <Text style={s.empty}>{catalog.state.status === 'loading' ? 'Loading packs…' : 'No packs are available to download.'}</Text>}
+            <Action label="Cancel" onPress={() => activeDownload.current?.abort(new Error('Download cancelled. No partial pack was saved.'))} />
           </View>
-        </>
+        </View>
       )}
+      <View style={s.list}>
+        {datasets.map((descriptor, index) => {
+          const saved = downloads.find(entry => entry.descriptor.publicationId === descriptor.publicationId && entry.descriptor.previewAssetSetId === descriptor.previewAssetSetId);
+          return (
+            <View key={descriptor.slug} style={[s.packRow, index > 0 && s.separator]}>
+              <PackIcon dataset={descriptor} size={40} />
+              <View style={s.grow}>
+                <Text style={s.title}>{descriptor.displayName}</Text>
+                <Text style={s.detail}>{descriptor.packVersion}{saved ? ` · ${formatBytes(saved.bytes)}` : ''}</Text>
+                {saved && <Text style={s.saved}>Available offline</Text>}
+              </View>
+              <Action label={saved ? 'Open' : '↓'} accessibilityLabel={saved ? `Open downloaded ${descriptor.displayName}` : `Download ${descriptor.displayName}`} disabled={pending} onPress={() => {
+                if (saved) {catalog.select(descriptor.slug); onClose(); return;}
+                Alert.alert(`Download ${descriptor.displayName}?`, 'Save this complete pack on your iPhone. Large packs can use over 1 GB of storage and mobile data.', [
+                  {text: 'Cancel', style: 'cancel'},
+                  {text: 'Download', onPress: () => run(async () => {
+                    const request = new AbortController();
+                    activeDownload.current = request;
+                    setDownloadName(descriptor.displayName);
+                    setProgress(null);
+                    await saveDownload(downloadOwner, descriptor, request.signal, setProgress);
+                    refresh();
+                  })},
+                ]);
+              }} />
+              {saved && <Action label="×" accessibilityLabel={`Remove ${descriptor.displayName} download`} disabled={pending} destructive onPress={() => Alert.alert('Remove download?', 'The online pack will still be available.', [
+                {text: 'Cancel', style: 'cancel'},
+                {text: 'Remove', style: 'destructive', onPress: () => run(async () => {removeDownload(downloadOwner, descriptor); refresh();})},
+              ])} />}
+            </View>
+          );
+        })}
+        {datasets.length === 0 && <Text style={s.empty}>{catalog.state.status === 'loading' ? 'Loading packs…' : 'No packs are available to download.'}</Text>}
+      </View>
 
       <Text style={s.sectionTitle} accessibilityRole="header">History</Text>
       <View style={s.list}>

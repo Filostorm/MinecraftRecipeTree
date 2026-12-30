@@ -4,16 +4,32 @@ import {datasetSource, type DatasetDescriptor, type DatasetSource} from '../data
 import {downloadPack, type DownloadProgress} from './packDownload';
 export const PUBLIC_ORIGIN = 'https://minecraftrecipetree.craftsmannsoftware.com';
 export interface SavedDownload {descriptor: DatasetDescriptor; downloadedAt: number; bytes: number}
-function accountRoot(userId: string): Directory {
-  if (!/^[a-f0-9-]{36}$/i.test(userId)) throw new Error('A valid account is required for downloads.');
-  return new Directory(Paths.document, 'account-packs', userId);
+/** Whose library: an account's, or null for packs saved on this phone without signing in. */
+export type DownloadOwner = string | null;
+function libraryRoot(owner: DownloadOwner): Directory {
+  if (owner !== null && !/^[a-f0-9-]{36}$/i.test(owner)) throw new Error('The account for this download is not valid.');
+  return new Directory(Paths.document, 'account-packs', owner ?? 'guest');
 }
-function packRoot(userId: string, descriptor: DatasetDescriptor): Directory {
+/** Packs saved without signing in stay available to everyone who signs in on this phone. */
+function visibleTo(owner: DownloadOwner): DownloadOwner[] {
+  return owner === null ? [null] : [owner, null];
+}
+function packRoot(owner: DownloadOwner, descriptor: DatasetDescriptor): Directory {
   datasetSource(descriptor, PUBLIC_ORIGIN);
-  return new Directory(accountRoot(userId), `${descriptor.publicationId}-${descriptor.previewAssetSetId}`);
+  return new Directory(libraryRoot(owner), `${descriptor.publicationId}-${descriptor.previewAssetSetId}`);
 }
-export function listDownloads(userId: string): SavedDownload[] {
-  const root = accountRoot(userId);
+export function listDownloads(owner: DownloadOwner): SavedDownload[] {
+  const byPack = new Map<string, SavedDownload>();
+  for (const library of visibleTo(owner)) {
+    for (const saved of readLibrary(library)) {
+      const key = `${saved.descriptor.publicationId}-${saved.descriptor.previewAssetSetId}`;
+      if (!byPack.has(key)) byPack.set(key, saved);
+    }
+  }
+  return [...byPack.values()];
+}
+function readLibrary(owner: DownloadOwner): SavedDownload[] {
+  const root = libraryRoot(owner);
   if (!root.exists) return [];
   return root.list().filter(entry => entry instanceof Directory && !entry.name.startsWith('.')).map(entry => {
     const receipt = new File(entry as Directory, 'ready.json');
@@ -24,22 +40,23 @@ export function listDownloads(userId: string): SavedDownload[] {
     return value;
   });
 }
-export function savedSource(userId: string, descriptor: DatasetDescriptor): DatasetSource | null {
-  const root = packRoot(userId, descriptor);
-  if (!new File(root, 'ready.json').exists) return null;
+export function savedSource(owner: DownloadOwner, descriptor: DatasetDescriptor): DatasetSource | null {
+  const root = visibleTo(owner).map(library => packRoot(library, descriptor))
+    .find(candidate => new File(candidate, 'ready.json').exists);
+  if (!root) return null;
   return {descriptor, base: new Directory(root, 'exports').uri.replace(/\/$/, ''), previewBase: new Directory(root, 'previews').uri.replace(/\/$/, '')};
 }
-export function removeDownload(userId: string, descriptor: DatasetDescriptor): void {
-  const root = packRoot(userId, descriptor);
-  if (!root.exists) throw new Error('This download is no longer on the device.');
-  root.delete();
+export function removeDownload(owner: DownloadOwner, descriptor: DatasetDescriptor): void {
+  const roots = visibleTo(owner).map(library => packRoot(library, descriptor)).filter(root => root.exists);
+  if (roots.length === 0) throw new Error('This download is no longer on the device.');
+  for (const root of roots) root.delete();
 }
 let downloading = false;
-export async function saveDownload(userId: string, descriptor: DatasetDescriptor, signal: AbortSignal,
+export async function saveDownload(owner: DownloadOwner, descriptor: DatasetDescriptor, signal: AbortSignal,
   onProgress: (progress: DownloadProgress) => void): Promise<void> {
   if (downloading) throw new Error('Wait for the current pack download to finish.');
   downloading = true;
-  const staging = new Directory(accountRoot(userId), `.incoming-${descriptor.publicationId}`);
+  const staging = new Directory(libraryRoot(owner), `.incoming-${descriptor.publicationId}`);
   let downloadedBytes = 0;
   try {
     if (staging.exists) staging.delete();
@@ -67,11 +84,11 @@ export async function saveDownload(userId: string, descriptor: DatasetDescriptor
     }, signal, progress => { downloadedBytes = progress.bytes; onProgress(progress); });
     signal.throwIfAborted();
     new File(staging, 'ready.json').write(JSON.stringify({descriptor, downloadedAt: Date.now(), bytes: downloadedBytes}));
-    const destination = packRoot(userId, descriptor);
+    const destination = packRoot(owner, descriptor);
     if (destination.exists) throw new Error('This exact pack is already downloaded.');
     await staging.move(destination);
   } catch (error) {
-    console.error('Account pack download did not complete.', {pack: descriptor.slug, error});
+    console.error('Pack download did not complete.', {pack: descriptor.slug, error});
     if (staging.exists) staging.delete();
     throw error;
   } finally { downloading = false; }

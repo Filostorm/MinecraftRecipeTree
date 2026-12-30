@@ -208,3 +208,17 @@ export function persistPreferredSources(
     console.error('Preferred sources could not be saved to localStorage.', error);
   }
 }
+
+const changeListeners = new Set<() => void>();
+
+/** Hears about favorites changed outside the tree, such as in the favorites list. */
+export function onPreferredSourcesEdited(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => {
+    changeListeners.delete(listener);
+  };
+}
+
+export function notifyPreferredSourcesEdited(): void {
+  for (const listener of changeListeners) listener();
+}

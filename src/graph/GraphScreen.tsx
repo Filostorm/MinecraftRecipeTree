@@ -61,6 +61,7 @@ import {
   PreferredSource,
   PreferredSources,
   loadPreferredSources,
+  onPreferredSourcesEdited,
   persistPreferredSources,
 } from './preferredSources';
 import {preferredSourceTargets} from './preferencePropagation';
@@ -408,9 +409,13 @@ export function GraphScreen({
   useEffect(() => {
     // Also on becoming the active screen: another screen or account sync may have changed them.
     if (!isActive) return;
-    const loaded = loadPreferredSources(data.descriptor, preferredSourceIsAvailable);
-    preferredSourcesRef.current = loaded;
-    setPreferredSources(loaded);
+    const reload = () => {
+      const loaded = loadPreferredSources(data.descriptor, preferredSourceIsAvailable);
+      preferredSourcesRef.current = loaded;
+      setPreferredSources(loaded);
+    };
+    reload();
+    return onPreferredSourcesEdited(reload);
   }, [data.descriptor.publicationId, data.descriptor.slug, isActive, preferredSourceIsAvailable]);
   const applySyncedChoices = useCallback(
     (changes: ReadonlyArray<readonly [string, PreferredSource | null]>) => {

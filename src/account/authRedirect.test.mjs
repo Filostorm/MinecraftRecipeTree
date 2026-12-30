@@ -93,7 +93,7 @@ test('personal favorites load independently while signed-out leaderboard failure
   assert.match(favoritesSource, /data\.indexStatus !== 'ready'/u);
   assert.match(favoritesSource, /data\.ensureIndex\(\)/u);
   assert.match(favoritesSource, /Promise\.allSettled\(\[leaderboardRequest, personalRequest\]\)/u);
-  assert.match(favoritesSource, /claimAnonymousRecipeFavorites\(data\.descriptor, browserFavorites\)/u);
+  assert.match(favoritesSource, /claimAnonymousRecipeFavorites\(data\.descriptor, deviceFavorites\)/u);
   assert.match(favoritesSource, /Browser favorites could not be imported before loading the account\./u);
   assert.match(favoritesSource, /console\.error\('Favorite leaderboard could not be loaded\.'/u);
   assert.match(favoritesSource, /console\.error\('Personal favorites could not be loaded\.'/u);
@@ -102,7 +102,8 @@ test('personal favorites load independently while signed-out leaderboard failure
   assert.match(favoritesSource, /cleanupInvalidPersonalRecipeFavorites/u);
   assert.match(favoritesSource, /Unavailable personal favorites could not be cleaned up\./u);
   assert.match(favoritesSource, /Promise\.all\(\[browserSyncRequest, personalRequest\]\)/u);
-  assert.match(favoritesSource, /loadPreferredSources\(data\.descriptor, currentSource\)/u);
+  assert.match(favoritesSource, /loadPreferredSources\(data\.descriptor, sourceIsAvailable\)/u);
+  assert.match(favoritesSource, /if \(account\.user\) await shared;/u, 'a guest keeps favorites on the device');
   assert.match(graphSource, /cleanupInvalidPersonalRecipeFavorites/u);
   assert.match(graphSource, /preferredSourceIsAvailable\(favorite\.itemKey/u);
   assert.match(preferredSourcesSource, /minecraft-recipe-tree\.preferred-sources\.v3/u);

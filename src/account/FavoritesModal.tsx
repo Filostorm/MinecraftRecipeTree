@@ -1,5 +1,5 @@
 import {Modal} from '../ui/nativeUiScale';
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -32,6 +32,7 @@ import {materialInputSummary} from '../graph/direction';
 import {
   type PreferredSource,
   loadPreferredSources,
+  notifyPreferredSourcesEdited,
   persistPreferredSources,
 } from '../graph/preferredSources';
 import {recipeRefKey} from '../graph/sourceChoice';
@@ -72,9 +73,7 @@ export function FavoritesModal({
   const {width: viewportWidth} = useWindowDimensions();
   const [leaderboard, setLeaderboard] = useState<RecipeFavoriteLeaderboardEntry[]>([]);
   const [personal, setPersonal] = useState<PersonalRecipeFavorite[]>([]);
-  const [selectedTab, setSelectedTab] = useState<'mine' | 'leaderboard'>(
-    account.user ? 'mine' : 'leaderboard',
-  );
+  const [selectedTab, setSelectedTab] = useState<'mine' | 'leaderboard'>('mine');
   const [loading, setLoading] = useState(false);
   const [personalError, setPersonalError] = useState<string | null>(null);
   const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
@@ -103,6 +102,14 @@ export function FavoritesModal({
     });
   };
 
+  const sourceIsAvailable = useCallback((itemKey: string, source: PreferredSource) => {
+    const indexed = data.index[itemKey];
+    if (!indexed) return false;
+    if (source.t !== 'recipe') return true;
+    const sourceKey = recipeRefKey(source.ref);
+    return (indexed.p ?? []).some(ref => recipeRefKey(ref) === sourceKey);
+  }, [data.index]);
+
   useEffect(() => {
     if (!visible) return;
     let alive = true;
@@ -124,25 +131,15 @@ export function FavoritesModal({
         alive = false;
       };
     }
+    const deviceFavorites = Object.entries(
+      loadPreferredSources(data.descriptor, sourceIsAvailable),
+    ).flatMap(([itemKey, source]) =>
+      source.t === 'recipe' ? [{itemKey, recipeRef: source.ref}] : [],
+    );
     const browserSyncRequest = account.user
       ? (async () => {
-          const currentSource = (itemKey: string, source: PreferredSource) => {
-            const indexed = data.index[itemKey];
-            if (!indexed) return false;
-            if (source.t !== 'recipe') return true;
-            const sourceKey = recipeRefKey(source.ref);
-            return (indexed.p ?? []).some(ref => recipeRefKey(ref) === sourceKey);
-          };
-          const browserFavorites = Object.entries(
-            loadPreferredSources(data.descriptor, currentSource),
-          ).flatMap(
-            ([itemKey, source]) => {
-              if (source.t !== 'recipe') return [];
-              return [{itemKey, recipeRef: source.ref}];
-            },
-          );
           try {
-            await claimAnonymousRecipeFavorites(data.descriptor, browserFavorites);
+            await claimAnonymousRecipeFavorites(data.descriptor, deviceFavorites);
           } catch (cause) {
             console.error('Browser favorites could not be imported before loading the account.', cause);
           }
@@ -191,7 +188,7 @@ export function FavoritesModal({
             setPersonalError('Favorites could not be loaded.');
           })
       : Promise.resolve().then(() => {
-          if (alive) setPersonal([]);
+          if (alive) setPersonal(deviceFavorites.map(favorite => ({...favorite, updatedAt: 0})));
         });
     const leaderboardRequest = Promise.all([browserSyncRequest, personalRequest])
       .then(() => loadRecipeFavoriteLeaderboard(data.descriptor))
@@ -212,10 +209,6 @@ export function FavoritesModal({
       alive = false;
     };
   }, [account.revision, account.user, data.descriptor, data.indexStatus, visible]);
-
-  useEffect(() => {
-    if (!account.user && selectedTab === 'mine') setSelectedTab('leaderboard');
-  }, [account.user, selectedTab]);
 
   const availablePersonal = useMemo(() => personal.filter(entry => {
     const favoriteKey = recipeRefKey(entry.recipeRef);
@@ -342,17 +335,15 @@ export function FavoritesModal({
     setPendingItemKey(itemKey);
     setActionError(null);
     try {
-      await updateCommunityRecipeFavorite(data.descriptor, itemKey, recipeRef);
-      const preferredSources = loadPreferredSources(
-        data.descriptor,
-        (candidateItemKey, source) => {
-          const indexed = data.index[candidateItemKey];
-          if (!indexed) return false;
-          if (source.t !== 'recipe') return true;
-          const sourceKey = recipeRefKey(source.ref);
-          return (indexed.p ?? []).some(ref => recipeRefKey(ref) === sourceKey);
-        },
-      );
+      const shared = updateCommunityRecipeFavorite(data.descriptor, itemKey, recipeRef);
+      if (account.user) await shared;
+      else {
+        // Without an account the favorite lives on this device; the community count is a courtesy.
+        await shared.catch(cause => {
+          console.warn('The shared recipe favorite could not be updated.', cause);
+        });
+      }
+      const preferredSources = loadPreferredSources(data.descriptor, sourceIsAvailable);
       if (recipeRef) {
         preferredSources[itemKey] = {t: 'recipe', ref: recipeRef};
         setPersonal(current => current.map(entry =>
@@ -365,6 +356,7 @@ export function FavoritesModal({
         setPersonal(current => current.filter(entry => entry.itemKey !== itemKey));
       }
       persistPreferredSources(data.descriptor, preferredSources);
+      notifyPreferredSourcesEdited();
       setExpandedItemKey(null);
       void refreshLeaderboard();
     } catch (cause) {
@@ -402,9 +394,7 @@ export function FavoritesModal({
             <View style={styles.headerCopy}>
               <Text style={styles.title}>Recipe favorites</Text>
               <Text style={styles.subtitle}>
-                {account.user
-                  ? `${account.user.displayName} · ${availablePersonal.length} synced favorite${availablePersonal.length === 1 ? '' : 's'}`
-                  : 'Community user leaderboard'}
+                {`${account.user?.displayName ?? 'On this device'} · ${availablePersonal.length} ${account.user ? 'synced ' : ''}favorite${availablePersonal.length === 1 ? '' : 's'}`}
               </Text>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close favorites" style={styles.closeButton} onPress={onClose}>
@@ -413,17 +403,15 @@ export function FavoritesModal({
           </View>
 
           <View style={styles.tabs} accessibilityRole="tablist">
-            {account.user && (
-              <TouchableOpacity
-                accessibilityRole="tab"
-                accessibilityState={{selected: selectedTab === 'mine'}}
-                style={[styles.tab, selectedTab === 'mine' && styles.tabActive]}
-                onPress={() => setSelectedTab('mine')}>
-                <Text style={[styles.tabText, selectedTab === 'mine' && styles.tabTextActive]}>
-                  My favorites ({availablePersonal.length})
-                </Text>
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity
+              accessibilityRole="tab"
+              accessibilityState={{selected: selectedTab === 'mine'}}
+              style={[styles.tab, selectedTab === 'mine' && styles.tabActive]}
+              onPress={() => setSelectedTab('mine')}>
+              <Text style={[styles.tabText, selectedTab === 'mine' && styles.tabTextActive]}>
+                My favorites ({availablePersonal.length})
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity
               accessibilityRole="tab"
               accessibilityState={{selected: selectedTab === 'leaderboard'}}
@@ -435,7 +423,7 @@ export function FavoritesModal({
             </TouchableOpacity>
           </View>
           <Text style={styles.sectionTitle}>
-            {selectedTab === 'mine' ? 'Synced recipes' : 'Users by favorite count'} · {data.descriptor.displayName}
+            {selectedTab === 'mine' ? (account.user ? 'Synced recipes' : 'Saved recipes') : 'Users by favorite count'} · {data.descriptor.displayName}
           </Text>
           {selectedTab === 'mine' && (
             <TextInput

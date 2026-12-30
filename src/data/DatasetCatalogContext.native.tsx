@@ -24,7 +24,7 @@ export function DatasetCatalogProvider({children}: {children: React.ReactNode}) 
   const selectionFile = useMemo(() => new File(Paths.document, `selected-pack-${owner}.txt`), [owner]);
   const sourceFor = useCallback((descriptor: DatasetDescriptor) => {
     if (isLocalPackDescriptor(descriptor)) return localDatasetSource(descriptor);
-    return (account.user && savedSource(account.user.id, descriptor)) || datasetSource(descriptor, PUBLIC_ORIGIN);
+    return savedSource(account.user?.id ?? null, descriptor) ?? datasetSource(descriptor, PUBLIC_ORIGIN);
   }, [account.user?.id]);
   useEffect(() => {
     if (account.status === 'loading') return;
@@ -34,7 +34,7 @@ export function DatasetCatalogProvider({children}: {children: React.ReactNode}) 
       let available: DatasetDescriptor[] = [];
       try {
         const locals = await listLocalPackDescriptors();
-        const downloads = account.user ? listDownloads(account.user.id).map(entry => entry.descriptor) : [];
+        const downloads = listDownloads(account.user?.id ?? null).map(entry => entry.descriptor);
         const saved = [...locals, ...downloads];
         const requested = preferred ?? (selectionFile.exists ? selectionFile.textSync() : null);
         const apply = (published: DatasetDescriptor[]) => {
