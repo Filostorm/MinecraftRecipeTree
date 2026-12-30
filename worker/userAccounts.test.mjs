@@ -11,6 +11,7 @@ const {
   deleteSupabaseAuthUser,
   discordAvatarUrlFor,
   handleUserAccounts,
+  publicDisplayNameFor,
 } = await import('./userAccounts.ts');
 const authentication = await supabaseTestAuthentication();
 
@@ -75,6 +76,22 @@ test('verified Supabase sessions upsert a D1 profile and expose only its display
   assert.ok(write);
   assert.deepEqual(write.values.slice(0, 3), [TEST_USER_ID, TEST_USER_ID, 'Recipe Builder']);
   assert.deepEqual(write.values.slice(3, 5), [null, null]);
+});
+
+test('the public name never exposes an email address or a Google or Apple real name', () => {
+  const email = 'person@example.com';
+  const name = (app_metadata, user_metadata) => publicDisplayNameFor({email, app_metadata, user_metadata});
+  assert.equal(name({provider: 'email'}, {}), 'Recipe Tree user');
+  assert.equal(name({provider: 'email'}, {display_name: email}), 'Recipe Tree user');
+  assert.equal(name({provider: 'google'}, {full_name: 'Real Person', name: 'Real Person'}), 'Recipe Tree user');
+  assert.equal(name({provider: 'apple'}, {full_name: 'Real Person'}), 'Recipe Tree user');
+  assert.equal(name({provider: 'google'}, {display_name: 'Tree Architect', full_name: 'Real Person'}), 'Tree Architect');
+  assert.equal(name({provider: 'discord'}, {full_name: 'builder', custom_claims: {global_name: 'Builder Bee'}}), 'Builder Bee');
+  assert.equal(name({provider: 'discord'}, {full_name: 'builder'}), 'builder');
+  assert.equal(
+    name({provider: 'discord', providers: ['discord', 'google']}, {full_name: 'Real Person', custom_claims: {global_name: 'Builder Bee'}}),
+    'Builder Bee',
+  );
 });
 
 test('Discord avatars are accepted only from the Discord CDN and normalized', () => {

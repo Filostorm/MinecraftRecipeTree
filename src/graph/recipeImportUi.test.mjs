@@ -9,10 +9,7 @@ const switcherSource = await readFile(
 );
 const graphSource = await readFile(new URL('./GraphScreen.tsx', import.meta.url), 'utf8');
 const modalSource = await readFile(new URL('./TreeShareModal.tsx', import.meta.url), 'utf8');
-const detailsSource = await readFile(
-  new URL('./RecipeImportDetailsModal.tsx', import.meta.url),
-  'utf8',
-);
+const openingSource = await readFile(new URL('./TreeOpeningCard.tsx', import.meta.url), 'utf8');
 const dropZoneSource = await readFile(new URL('./PortableTreeDropZone.tsx', import.meta.url), 'utf8');
 
 test('the dedicated import dropdown opens the crafting-tree JSON flow', () => {
@@ -39,33 +36,30 @@ test('crafting-tree import supports file drops and pasted JSON without a clipboa
   assert.doesNotMatch(modalSource, />Check clipboard<\/Text>/u);
 });
 
-test('imports return to graph immediately and persist each reconstructed selection', () => {
-  assert.match(appSource, /const treeId = ui\.restoreGraph\(share\.rootKey, share\.direction\)/u);
+test('a tree and the tab made for it arrive together, and nothing is saved before it is shown', () => {
+  // The screen looks for its tree once, when it first appears, so it has to be there by then.
+  assert.match(
+    appSource,
+    /const treeId = ui\.restoreGraph\(share\.rootKey, share\.direction\);\s*setTreeToShow\(\{treeId, tree: share\}\)/u,
+  );
   assert.match(appSource, /setShowRecipeImport\(false\);\s*setTab\('graph'\)/u);
-  assert.match(appSource, /recipeImportJob=\{recipeImportJob\?\.treeId === tree\.id \? recipeImportJob : null\}/u);
-  assert.match(graphSource, /if \(builtRequestRef\.current === requestKey\) return/u);
-  assert.match(graphSource, /restorePortableTreeIncrementally\(recipeImportJob\.raw, root\)/u);
-  assert.match(graphSource, /restoredSelections\.push\(stored\);\s*saveProgress\(\)/u);
-  assert.match(graphSource, /await expandRecipe\(node, stored\.source\.ref/u);
-  assert.doesNotMatch(graphSource, /persistGraphSessionSnapshot\(data\.descriptor, session\)/u);
+  assert.match(
+    appSource,
+    /treeToShow=\{treeToShow\?\.treeId === tree\.id \? treeToShow\.tree : null\}/u,
+  );
+  assert.match(appSource, /key=\{`\$\{tree\.id\}-\$\{tree\.requestId\}`\}/u);
+  // Until then the tree is only its root, which would overwrite the saved one.
+  const saves = [...graphSource.matchAll(/persistGraphSession\(/gu)];
+  const syncs = [...graphSource.matchAll(/noteLocalTree\(/gu)];
+  assert.ok(saves.length > 0 && syncs.length > 0);
+  for (const {index} of [...saves, ...syncs]) {
+    const effectStart = graphSource.lastIndexOf('useEffect(() => {', index);
+    assert.match(graphSource.slice(effectStart, index), /\bopening\) (?:return;|\{[^}]*return;)/u);
+  }
 });
 
-test('legacy hosted recipes resolve through their deterministic semantic identity', () => {
-  assert.match(graphSource, /await portableRecipeMatchesKey\(category\.id, recipe/u);
-});
-
-test('partial imports report skipped branches instead of restoring orphaned selections', () => {
-  assert.match(graphSource, /resolveConnectedPortableSelections\(/u);
-  assert.match(graphSource, /A shared recipe tree was opened partially\./u);
-  assert.match(graphSource, /A saved graph was reconstructed partially\./u);
-  assert.match(graphSource, /Partial import\./u);
-  assert.match(graphSource, /Open details/u);
-  assert.match(graphSource, /onRecipeImportReportChange/u);
-  assert.match(graphSource, /Dismiss partial import notice/u);
-  assert.match(detailsSource, /Partial import details/u);
-  assert.match(detailsSource, /Tree path:/u);
-  assert.match(appSource, /recipeImportNotice=\{recipeImportNotice\}/u);
-  assert.match(appSource, /onRecipeImportNoticeChange=\{setRecipeImportNotice\}/u);
-  assert.match(appSource, /recipeImportReport=\{recipeImportReport\}/u);
-  assert.match(appSource, /onRecipeImportReportChange=\{setRecipeImportReport\}/u);
+test('a tree with parts missing is never opened without asking', () => {
+  assert.match(openingSource, /unreachableCount > 0/u);
+  assert.match(openingSource, /'Open without them'/u);
+  assert.match(openingSource, />Try again</u);
 });

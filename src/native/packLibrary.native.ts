@@ -69,7 +69,7 @@ export async function saveDownload(userId: string, descriptor: DatasetDescriptor
     new File(staging, 'ready.json').write(JSON.stringify({descriptor, downloadedAt: Date.now(), bytes: downloadedBytes}));
     const destination = packRoot(userId, descriptor);
     if (destination.exists) throw new Error('This exact pack is already downloaded.');
-    staging.move(destination);
+    await staging.move(destination);
   } catch (error) {
     console.error('Account pack download did not complete.', {pack: descriptor.slug, error});
     if (staging.exists) staging.delete();

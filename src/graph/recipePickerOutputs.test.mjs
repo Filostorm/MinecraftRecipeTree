@@ -18,3 +18,12 @@ test('recipe picker options include exported outputs in every graph direction', 
   assert.match(pickerSource, /opt\.outputs\.map\(output/u);
   assert.match(pickerSource, /probabilityRole="produce"/u);
 });
+
+test('picking the variant that is already chosen keeps the recipes below it', () => {
+  const start = graphSource.indexOf('const selectNodeAlternative = useCallback(');
+  const body = graphSource.slice(start, graphSource.indexOf('[bump, root]', start));
+  const unchanged = body.indexOf('if (selectedKey === node.key)');
+  assert.ok(unchanged > 0 && unchanged < body.indexOf('node.source = undefined'));
+  // Recipes that this branch held for other places open again at one of those.
+  assert.match(body, /reopenOrphanedRecipesRef\.current\(\);\s*bump\(\);/u);
+});

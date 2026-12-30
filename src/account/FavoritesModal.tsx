@@ -34,6 +34,7 @@ import {
   loadPreferredSources,
   persistPreferredSources,
 } from '../graph/preferredSources';
+import {recipeRefKey} from '../graph/sourceChoice';
 import {theme} from '../theme';
 import type {Recipe, RecipeRef} from '../types';
 import {useUser} from './UserContext';
@@ -50,10 +51,6 @@ type FavoriteChoiceState =
   | {status: 'loading'}
   | {status: 'ready'; choices: FavoriteRecipeChoice[]}
   | {status: 'error'; message: string};
-
-function recipeRefKey(ref: RecipeRef): string {
-  return `${ref[0]}:${ref[1]}`;
-}
 
 export function FavoritesModal({
   visible,

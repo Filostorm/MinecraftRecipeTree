@@ -41,11 +41,12 @@ import {
   usageGraphStart,
 } from '../graph/direction';
 import type {GraphDirection} from '../graph/direction';
+import {recipeRefKey} from '../graph/sourceChoice';
 import {theme} from '../theme';
 import {Recipe, RecipeRef} from '../types';
 import {useUi} from '../ui/UiContext';
 import {signalTarget, useSignalSurface} from '../analytics/signal';
-import {DropList, DropRow, formatDropStat} from './DropList';
+import {DropList, formatDropStat} from './DropList';
 import {ItemIcon} from './ItemIcon';
 import {MobSprite} from './MobSprite';
 import {ItemChip, RecipeCard} from './RecipeCard';
@@ -56,10 +57,6 @@ import {ContentZoomControl} from './ContentZoomControl';
 const PAGE = 15;
 const MAX_DEFAULT_FILTER_SCAN = 400;
 const INITIAL_VISIBLE_CATEGORY_TYPES = 8;
-
-function recipeRefKey([categoryIndex, recipeIndex]: RecipeRef): string {
-  return `${categoryIndex}:${recipeIndex}`;
-}
 
 function toolLabel(tool: string): string {
   return tool === 'hand' ? 'bare hand' : tool.split(':').pop()!.replace(/_/g, ' ');
@@ -1104,7 +1101,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: theme.panelAlt,
   },
-  sideTabActive: {borderColor: theme.accent, backgroundColor: '#1c2b22'},
+  sideTabActive: {borderColor: theme.accent, backgroundColor: theme.accentPanel},
   sideTabText: {color: theme.textDim, fontSize: 13},
   recipeFilters: {
     backgroundColor: theme.panelAlt,
@@ -1203,7 +1200,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
   },
-  recipeStageChipVisible: {borderColor: theme.accent, backgroundColor: '#1c2b22'},
+  recipeStageChipVisible: {borderColor: theme.accent, backgroundColor: theme.accentPanel},
   recipeStageName: {color: theme.text, fontSize: 10, fontWeight: '600'},
   recipeStageNameVisible: {color: theme.accent},
   sideTabTextActive: {color: theme.accent, fontWeight: '700'},

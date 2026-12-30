@@ -188,7 +188,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: theme.accent,
   },
-  primaryText: {color: '#07120a', fontSize: 12, fontWeight: '800'},
+  primaryText: {color: theme.onAccent, fontSize: 12, fontWeight: '800'},
   instanceButton: {
     minHeight: 58,
     paddingHorizontal: 12,

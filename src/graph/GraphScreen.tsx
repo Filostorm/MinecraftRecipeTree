@@ -1,47 +1,28 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  Animated,
   PanResponder,
   Platform,
-  Pressable,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
-  type GestureResponderEvent,
 } from 'react-native';
+import {AppIcon} from '../components/AppIcon';
 import {formatDropStat} from '../components/DropList';
 import {DisclosureChevron} from '../components/DisclosureChevron';
-import {ItemIcon, pixelated} from '../components/ItemIcon';
 import {NodeActionMenu} from './NodeActionMenu';
 import {useCatalystItems} from './catalystItems';
-import {
-  RADIAL_ROOT_ITEM_ICON_SIZE,
-} from '../components/itemIconSizing';
-import {MobSprite} from '../components/MobSprite';
-import {MultiblockPreview} from '../components/MultiblockPreview';
-import {ItemChip} from '../components/RecipeCard';
-import {
-  PickerGroupProgress,
-  PickerModal,
-  PickerOption,
-} from '../components/PickerModal';
+import {PickerGroupProgress, PickerModal} from '../components/PickerModal';
 import {slotSummary} from '../data/slotSummary';
 import {
   applyIngredientSelections,
   selectSlotAlternative,
-  type IngredientSelections,
 } from '../data/ingredientAlternativeSelection';
 import {signalTarget, useSignalSurface} from '../analytics/signal';
-import {RecipePreviewImage} from '../components/RecipePreviewImage';
-import {ProjecteEmcPreview} from '../components/ProjecteEmcPreview';
 import {recipeImagePath, useData} from '../data/DataContext';
-import {
-  formatIngredientQuantity,
-  shouldShowIngredientQuantity,
-} from '../data/ingredientQuantities';
+import {formatIngredientQuantity} from '../data/ingredientQuantities';
 import {displayIngredientName} from '../data/ingredientTags';
 import {isDefaultDisabledRecipeCategory} from '../data/recipeCategories';
 import {
@@ -50,14 +31,12 @@ import {
   toggleCollapsedRecipeCategory,
 } from '../data/recipeCategoryPreferences';
 import {useRecipeStages} from '../data/RecipeStageContext';
-import {isRecipeVisibleForStages} from '../data/recipeStages';
 import {
   isFluidContainerTransferRecipe,
   isRedundantFluidContainerRecipe,
 } from '../data/recipeVisibility';
 import {recipeDisplayTitle} from '../data/recipeTitles';
 import {recipeNeedsLayoutPreviewUnavailableNotice} from '../data/recipePresentation';
-import {projecteEmcTransmutation} from '../data/projecteEmc';
 import {
   claimAnonymousRecipeFavorites,
   cleanupInvalidPersonalRecipeFavorites,
@@ -68,34 +47,16 @@ import {
 import {reportRecipeRetentionOverride} from '../data/recipeRetentionReports';
 import {useUser} from '../account/UserContext';
 import {theme} from '../theme';
-import {DropStat, Mob, Recipe, RecipeRef} from '../types';
+import {controlState} from '../ui/controlState';
+import type {Recipe, RecipeRef} from '../types';
 import {useUi, type Tab} from '../ui/UiContext';
 import {
-  COMPACT_LABEL_WIDTH,
-  COMPACT_ITEM_SIZE,
-  COMPACT_ROOT_DIAMOND_SIZE,
-  COMPACT_ROOT_LABEL_GAP,
-  COMPACT_ROOT_SIZE,
-  ITEM_H,
-  ITEM_W,
-  ROOT_ATTACHED_ACTIONS_WIDTH,
-  ROOT_SOURCE_ACTIONS_WIDTH,
-  SOURCE_EMC_PREVIEW_HEIGHT,
-  SOURCE_EMC_PREVIEW_WIDTH,
-  SOURCE_HEADER,
-  SOURCE_STRUCTURE_PREVIEW_WIDTH,
-  type ByproductSupplyEdge,
   attachedRootVisualX,
   byproductSupplyEdges,
   layoutTree,
-  recipeImageDisplay,
+  type LaidNode,
 } from './layout';
-import {
-  RADIAL_ITEM_SIZE,
-  RADIAL_ROOT_DIAMOND_SIZE,
-  RADIAL_ROOT_SIZE,
-  layoutRadialTree,
-} from './radialLayout';
+import {layoutRadialTree} from './radialLayout';
 import {
   PreferredSource,
   PreferredSources,
@@ -103,7 +64,13 @@ import {
   persistPreferredSources,
 } from './preferredSources';
 import {preferredSourceTargets} from './preferencePropagation';
-import {automaticGraphFitScale} from './fitScale';
+import {
+  blockRecursiveExpansion,
+  parentRecipeSource,
+  recipeCount,
+  releaseByproductFulfillments,
+} from './treeEdits';
+import {graphFitTransform} from './fitScale';
 import {
   capturePanGestureOrigin,
   graphDisplayTransform,
@@ -115,19 +82,20 @@ import {
 import type {GraphTransform, PanGestureOrigin} from './panGesture';
 import {recordRecipeHistory} from './recipeHistory';
 import {useTreeSync} from '../sync/TreeSyncContext';
-import {onSettingsApplied, reportSettingChange} from '../sync/settingsEvents';
+import {onSettingsApplied} from '../sync/settingsEvents';
 import {useRecipeChoiceSync} from './recipeChoiceSync';
 import {RecipeLoadTimeoutError, withRecipeLoadTimeout} from './recipeLoadTimeout';
 import {
   loadManualRetentionOverrides,
-  manualRetentionOverrideFor,
   type ManualRetentionOverrides,
 } from './manualRetentionOverrides';
 import {planRecipePickerChoices} from './recipePickerPlan';
 import {
-  DEFAULT_USE_BYPRODUCTS,
-  useByproductsFromStoredValue,
-} from './byproductPreference';
+  pickerRecipeStageCounts,
+  visiblePickerEntries,
+  type PickerEntry,
+  type PickerState,
+} from './recipePickerState';
 import {
   materialInputSummary,
   recipeChildrenForDirection,
@@ -138,127 +106,77 @@ import {
   clearGraphSession,
   loadGraphSession,
   persistGraphSession,
-  persistGraphSessionSnapshot,
   serializeGraphSession,
-  type GraphSession,
-  type StoredGraphSelection,
 } from './graphSession';
-import {
-  assertPortableTreePackMatches,
-  buildPortableTree,
-  parsePortableTree,
-  portableRecipeMatchesKey,
-  portableSelectionAsStored,
-  resolveConnectedPortableSelections,
-  type PortableTreeSelection,
-} from './portableTree';
-import {
-  pickPortableTreeFile,
-  sharePortableTree,
-} from './portableTreeTransfer';
+import {buildPortableTree, type PortableRecipeTree} from './portableTree';
+import {pickPortableTreeFile, sharePortableTree} from './portableTreeTransfer';
 import {TreeShareModal} from './TreeShareModal';
-import {childRequirementId, catalystOverride} from './resourceIdentity';
+import {catalystOverride} from './resourceIdentity';
+import {LostBranchesModal} from './LostBranchesModal';
+import {TreeNotice, TreeNotices} from './TreeNotices';
+import {TreeOpeningCard} from './TreeOpeningCard';
+import type {BuiltTree, PreparedTree, TreeOpeningPack, TreeToOpen} from './treeOpening';
+import {attachDrop, attachRecipe, type RecipeTreeContext} from './recipeExpansion';
 import {
-  RecipeImportDetailsModal,
-  type RecipeImportReport,
-} from './RecipeImportDetailsModal';
+  choiceMatchesPreference,
+  preferredSourceFromChoice,
+  recipeRefKey,
+  type RecipeSourceChoice,
+  type SourceChoice,
+} from './sourceChoice';
 import {
   AutoExpandSummaryModal,
   type AutoExpandSummaryEntry,
 } from './AutoExpandSummaryModal';
-import {LowDetailGraphCanvas} from './LowDetailGraphCanvas';
+import {CompactItemNodeView} from './CompactItemNodeView';
+import {ItemNodeView} from './ItemNodeView';
+import {LowDetailNodeView} from './LowDetailNodeView';
+import {SourceNodeView} from './SourceNodeView';
+import type {NodeActionPointer} from './nodeActions';
+import {noSelect, type NodeState} from './nodeStyles';
+import type {RootNodeActionProps} from './RootNodeActions';
+import {controlStyles, GraphControlButton} from './GraphControlButton';
 import {GraphMinimap, MINIMAP_MAX_WIDTH} from './GraphMinimap';
 import {GraphSettingsSheet, type GraphSettingOption} from './GraphSettingsSheet';
 import {shouldShowMinimap, transformCenteredOn} from './minimap';
 import {useGraphTotals} from './GraphTotalsContext';
 import {autoExpandPreferredNodes} from './autoExpandTree';
 import {
+  copyRecipeExpansion,
   createDeferredRecipeSourceResolver,
   deferredRecipeExpansionNodes,
   duplicateRecipeExpansions,
   findRecipeExpansionOwner,
+  orphanedRecipeExpansions,
   recipeExpansionFromSource,
   recipeExpansionIdentity,
 } from './expansionOwnership';
-import {isEmcTransmutationSource, isRecursiveItemNode, makeRoot} from './model';
+import {isRecursiveItemNode, makeRoot} from './model';
 import {treeFocus} from './treeFocus';
+import {TreeMapView} from './TreeMapView';
+import {TreeOverviewCanvas} from './TreeOverviewCanvas';
+import {useGraphTransform} from './useGraphTransform';
 import {ExpansionBudget} from './expansionBudget';
-import type {
-  DeferredRecipeExpansion,
-  ItemTreeNode,
-  SourceTreeNode,
-} from './model';
-import {
-  buildTreeTotalsCsv,
-  downloadBlob,
-  safeExportFilename,
-} from './treeExports';
-import {calculateTreeTotals, requiredAmountFor} from './treeTotals';
-import type {
-  NodeByproductCoverage,
-  TreeCalculation,
-  TreeTotal,
-  TreeTotals,
-} from './treeTotals';
+import type {DeferredRecipeExpansion, ItemTreeNode} from './model';
+import {buildTreeTotalsCsv, downloadBlob, safeExportFilename} from './treeExports';
+import {calculateTreeTotals, emptyTreeCalculation, requiredAmountFor} from './treeTotals';
+import type {NodeByproductCoverage, TreeTotal} from './treeTotals';
 import {
   GRAPH_VIEWPORT_OVERSCAN,
-  shouldRecomputeCulling,
+  visibleEdges,
   visibleGraphElements,
 } from './viewportCulling';
 import {indexedRecipeRefs} from './indexedRecipeRefs';
-import {
-  DENSE_GRAPH_NODE_THRESHOLD,
-  shouldShowNodeAmounts,
-  shouldUseLowDetailGraph,
-} from './renderDetail';
-import {
-  nodeContextMenuPlacement,
-  type NodeContextAnchor,
-  type NodeContextMenuPlacement,
-} from './nodeContextMenu';
-import {
-  findTreeTotalTarget,
-  type TreeTotalTargetKind,
-} from './treeTotalTargets';
-import {
-  estimateParallelMachines,
-  type ProductionPlan,
-} from './machineParallels';
+import {graphToggleKey, loadGraphToggle, saveGraphToggle} from './graphPreferences';
+import {shouldShowNodeAmounts, shouldUseLowDetailGraph} from './renderDetail';
+import {nodeContextMenuPlacement, type NodeContextAnchor} from './nodeContextMenu';
+import {findTreeTotalTarget, type TreeTotalTargetKind} from './treeTotalTargets';
 
-/** One way to obtain an item: craft it, kill for it, or mine for it. */
-type SourceChoice =
-  | {
-      t: 'recipe';
-      ref: RecipeRef;
-      allowFluidTransfer?: true;
-      ingredientSelections?: IngredientSelections;
-    }
-  | {t: 'mob'; mob: Mob; stat: DropStat}
-  | {t: 'block'; blockKey: string; stat: DropStat};
-
-interface PickerEntry {
-  option: PickerOption;
-  choice: SourceChoice;
-  recipe?: Recipe;
-}
-
-type RecipeSourceChoice = Extract<SourceChoice, {t: 'recipe'}>;
-
-interface PickerState {
-  requestId: number;
-  direction: GraphDirection;
-  title: string;
-  standardEntries: PickerEntry[];
-  fluidTransferEntries: PickerEntry[];
-  showFluidTransfers: boolean;
-  identifiedFluidTransferCount: number;
-  remainingRecipeChoices: Record<string, RecipeSourceChoice[]>;
-  recipeGroupProgress: Record<string, PickerGroupProgress>;
-  target: ItemTreeNode;
-  byproductCoverage?: NodeByproductCoverage;
-  rememberSource: boolean;
-  productionPlan?: ProductionPlan;
-  collapsedGroupKeys: Set<string>;
+interface ExpansionOptions {
+  /** One step of a run over the whole tree, which redraws it and picks the next steps itself. */
+  partOfRun?: boolean;
+  /** How far the remembered recipes below may unfold. */
+  budget?: ExpansionBudget;
 }
 
 interface NodeMenuState {
@@ -266,158 +184,6 @@ interface NodeMenuState {
   anchor: NodeContextAnchor;
 }
 
-interface NodeActionPointer {
-  clientX?: number;
-  clientY?: number;
-  pageX?: number;
-  pageY?: number;
-}
-
-type NodeActionEvent = GestureResponderEvent | (NodeActionPointer & {
-  nativeEvent?: NodeActionPointer;
-  preventDefault?: () => void;
-  stopPropagation?: () => void;
-});
-
-function nodeActionPointer(event?: NodeActionEvent): NodeActionPointer | undefined {
-  if (!event) return undefined;
-  const native = 'nativeEvent' in event ? event.nativeEvent : undefined;
-  const source = (native ?? event) as NodeActionPointer;
-  return {
-    clientX: source.clientX,
-    clientY: source.clientY,
-    pageX: source.pageX,
-    pageY: source.pageY,
-  };
-}
-
-function visiblePickerEntries(
-  picker: PickerState,
-  hiddenRecipeStages: ReadonlySet<string>,
-): PickerEntry[] {
-  const visibleStandard = picker.standardEntries.filter(
-    entry =>
-      !entry.recipe ||
-      isRecipeVisibleForStages(entry.recipe, hiddenRecipeStages),
-  );
-  if (!picker.showFluidTransfers) return visibleStandard;
-  return [
-    ...visibleStandard,
-    ...picker.fluidTransferEntries.filter(
-      entry =>
-        !entry.recipe ||
-        isRecipeVisibleForStages(entry.recipe, hiddenRecipeStages),
-    ),
-  ];
-}
-
-function pickerRecipeStageCounts(picker: PickerState): {stage: string; count: number}[] {
-  const counts = new Map<string, number>();
-  for (const entry of [...picker.standardEntries, ...picker.fluidTransferEntries]) {
-    const stage = entry.recipe?.stage;
-    if (stage) counts.set(stage, (counts.get(stage) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([stage, count]) => ({stage, count}));
-}
-
-function preferredSourceFromChoice(choice: SourceChoice): PreferredSource {
-  if (choice.t === 'recipe') {
-    return {
-      t: 'recipe',
-      ref: choice.ref,
-      ...(choice.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
-      ...(choice.ingredientSelections
-        ? {ingredientSelections: {...choice.ingredientSelections}}
-        : {}),
-    };
-  }
-  if (choice.t === 'mob') return {t: 'mob', mobId: choice.mob.id};
-  return {t: 'block', blockKey: choice.blockKey};
-}
-
-function choiceMatchesPreference(choice: SourceChoice, preferred: PreferredSource): boolean {
-  if (choice.t !== preferred.t) return false;
-  if (choice.t === 'recipe' && preferred.t === 'recipe') {
-    return choice.ref[0] === preferred.ref[0] && choice.ref[1] === preferred.ref[1];
-  }
-  if (choice.t === 'mob' && preferred.t === 'mob') return choice.mob.id === preferred.mobId;
-  return choice.t === 'block' && preferred.t === 'block' && choice.blockKey === preferred.blockKey;
-}
-
-function releaseByproductFulfillments(
-  root: ItemTreeNode | null,
-  removedNode: ItemTreeNode,
-): void {
-  const removedSourceIds = new Set<string>();
-  const removedStack = [removedNode];
-  while (removedStack.length > 0) {
-    const current = removedStack.pop()!;
-    const source = current.source ?? current.collapsedSource;
-    if (!source) continue;
-    removedSourceIds.add(source.id);
-    for (const child of source.inputs) removedStack.push(child);
-  }
-  if (removedSourceIds.size === 0 || !root) return;
-
-  let releasedAmount = 0;
-  const treeStack = [root];
-  while (treeStack.length > 0) {
-    const current = treeStack.pop()!;
-    const fulfillment = current.byproductFulfillment;
-    if (fulfillment) {
-      const retainedAllocations = fulfillment.allocations.filter(allocation => {
-        if (!removedSourceIds.has(allocation.producerSourceId)) return true;
-        releasedAmount += allocation.amount;
-        return false;
-      });
-      const retainedAmount = retainedAllocations.reduce(
-        (sum, allocation) => sum + allocation.amount,
-        0,
-      );
-      if (retainedAmount > 0) {
-        current.byproductFulfillment = {
-          creditedAmount: retainedAmount,
-          allocations: retainedAllocations,
-        };
-      } else {
-        current.byproductFulfillment = undefined;
-      }
-    }
-    for (const child of (current.source ?? current.collapsedSource)?.inputs ?? []) treeStack.push(child);
-  }
-  if (releasedAmount > 0) {
-    console.info('Byproduct fulfillment was released because its producing recipe left the tree.', {
-      releasedAmount,
-      removedProducerCount: removedSourceIds.size,
-    });
-  }
-}
-
-function parentRecipeSource(
-  root: ItemTreeNode | null,
-  target: ItemTreeNode,
-): SourceTreeNode | null {
-  if (!root || root === target) return null;
-  const stack = [root];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    const source = current.source ?? current.collapsedSource;
-    if (!source) continue;
-    if (source.inputs.includes(target)) return source;
-    stack.push(...source.inputs);
-  }
-  return null;
-}
-
-/** Dragging the canvas must never start a text selection (web). */
-const noSelect = Platform.OS === 'web' ? ({userSelect: 'none'} as unknown as object) : null;
-const COMPACT_MODE_KEY = 'graphCompactMode';
-const RADIAL_LAYOUT_KEY = 'graphRadialLayout';
-const LEGACY_PACKED_LAYOUT_KEY = 'graphPackedLayout';
-const LOW_DETAIL_KEY = 'graphLowDetail';
-const USE_BYPRODUCTS_KEY = 'graphUseByproducts';
 /** Distance from the canvas top to the controls bar; panels below it clear it by measurement. */
 const CONTROLS_TOP_INSET = 10;
 /**
@@ -428,170 +194,42 @@ const CONTROLS_TOP_INSET = 10;
 const TABS_DRIVING_THE_PICKER: ReadonlySet<Tab> = new Set<Tab>(['graph', 'resources']);
 const CANVAS_EDGE_INSET = 10;
 const FIT_CONTROL_SIZE = Platform.OS === 'web' ? 40 : 44;
-/**
- * Bottom-edge notices start clear of the fit control in the corner and end at the opposite edge.
- * They used to be placed by hand-counted offsets with no right bound at all, which reads fine on a
- * desktop canvas and runs straight off the side of a phone.
- */
-const BOTTOM_NOTICE_LEFT_INSET = CANVAS_EDGE_INSET + FIT_CONTROL_SIZE + 12;
-const EXPAND_RECIPES_ONCE_KEY = 'graphExpandRecipesOnce';
+/** From this many nodes on, a tree no longer fits a screen in any way that can be read. */
+const SUGGEST_MAP_FROM = 1000;
+/** Beyond this many a tree no longer fits in an account, nor does it get any clearer. */
+const MOST_REPEATED_RECIPES = 2000;
+/** Close enough to read a recipe, and to see what is around it. */
+const RECIPE_READING_SCALE = 0.8;
 const MAX_RECIPE_PICKER_CHOICES = 40;
 const RECIPE_PICKER_GROUP_PAGE = 40;
 const GRAPH_EXPORT_PADDING = 48;
 const GRAPH_EXPORT_PIXEL_RATIO = 3;
-const AUTO_EXPAND_BATCH_SIZE = 12;
-const AUTO_EXPAND_BATCH_DELAY_MS = 100;
+/** How long automatic expansion works on before it shows how far it is. */
+const AUTO_EXPAND_REDRAW_MS = 250;
+const FRAME_MS = 16;
+/** How far a tree has to be zoomed in at least to read what was looked up in it. */
+const READABLE_SCALE = 0.75;
 
-function waitForAutoExpandBatch(): Promise<void> {
-  return new Promise(resolve => globalThis.setTimeout(resolve, AUTO_EXPAND_BATCH_DELAY_MS));
+function nextFrame(): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, FRAME_MS));
 }
 
-function blockRecursiveExpansion(node: ItemTreeNode, interaction: string): boolean {
-  if (!isRecursiveItemNode(node)) return false;
-  console.info('Recursive graph input expansion was blocked.', {
-    nodeId: node.id,
-    itemKey: node.key,
-    interaction,
-    ancestorDepth: node.ancestors.length,
-  });
-  return true;
-}
-
-function recipeRefKey([categoryIndex, recipeIndex]: RecipeRef): string {
-  return `${categoryIndex}:${recipeIndex}`;
-}
-
-function nodeForStoredSelection(
-  root: ItemTreeNode,
-  selection: StoredGraphSelection,
-  restoredNodesByPath: ReadonlyMap<string, ItemTreeNode>,
-): ItemTreeNode {
-  if (selection.path.length === 0) {
-    if (root.key !== selection.itemKey) {
-      throw new Error(
-        `Saved graph root resolved to ${JSON.stringify(root.key)} instead of ${JSON.stringify(selection.itemKey)}.`,
-      );
-    }
-    return root;
-  }
-
-  const parentPath = selection.path.slice(0, -1).join('.');
-  const parent = restoredNodesByPath.get(parentPath);
-  if (!parent) {
-    throw new Error(
-      `Saved graph parent path ${parentPath} was not reconstructed.`,
-    );
-  }
-  const storedChildIndex = selection.path[selection.path.length - 1];
-  const indexedChild = parent.source?.inputs[storedChildIndex];
-  if (indexedChild?.key === selection.itemKey) return indexedChild;
-
-  const matchingChildren = (parent.source?.inputs ?? []).filter(
-    child => child.key === selection.itemKey,
-  );
-  if (matchingChildren.length === 1) {
-    console.info(
-      'A saved graph path was remapped after presentation-only recipe inputs were removed.',
-      {
-        storedPath: selection.path,
-        itemKey: selection.itemKey,
-        storedChildIndex,
-        reconstructedChildIndex: parent.source!.inputs.indexOf(matchingChildren[0]),
-      },
-    );
-    return matchingChildren[0];
-  }
-  throw new Error(
-    `Saved graph path ${selection.path.join('.')} could not uniquely resolve ` +
-      `${JSON.stringify(selection.itemKey)} in the reconstructed parent.`,
-  );
-}
-
-function loadCompactMode(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(COMPACT_MODE_KEY) === '1';
-  } catch (error) {
-    console.error('Compact graph mode could not be loaded from localStorage.', error);
-    return false;
-  }
-}
-
-function loadRadialLayout(): boolean {
-  try {
-    const storage = globalThis.localStorage;
-    const saved = storage?.getItem(RADIAL_LAYOUT_KEY);
-    if (saved !== null && saved !== undefined) return saved !== '0';
-    const legacyPacked = storage?.getItem(LEGACY_PACKED_LAYOUT_KEY);
-    if (legacyPacked !== null && legacyPacked !== undefined) {
-      console.info('Migrating the Packed graph preference to Radial mode.');
-      storage?.setItem(RADIAL_LAYOUT_KEY, legacyPacked);
-      return legacyPacked !== '0';
-    }
-    // Default off: Unique mode is the recommended default and reads best in the plain
-    // (non-radial) layout.
-    return false;
-  } catch (error) {
-    console.error('Radial graph layout could not be loaded from localStorage.', error);
-    return false;
-  }
+function incompleteTreeText({lostBranches}: BuiltTree): string {
+  return lostBranches.length === 1
+    ? 'One branch of this tree could not be brought back.'
+    : `${lostBranches.length.toLocaleString('en-US')} branches of this tree could not be brought back.`;
 }
 
 /**
- * Far-zoom trees drop to flat chips so a dense graph stays interactive. A phone needs that to
- * survive a large pack at all, so it stays automatic there. A desktop has the headroom to keep
- * drawing real nodes, and the chips are a downgrade it should be asked for rather than given.
+ * One open tree. The app gives every request for a tree a screen of its own, so its root, start
+ * recipe and direction never change while it is mounted.
  */
-function loadLowDetailMode(): boolean {
-  if (Platform.OS !== 'web') return true;
-  try {
-    return globalThis.localStorage?.getItem(LOW_DETAIL_KEY) === '1';
-  } catch (error) {
-    console.error('Low-detail preference could not be loaded from localStorage.', error);
-    return false;
-  }
-}
-
-function loadUseByproducts(): boolean {
-  try {
-    return useByproductsFromStoredValue(
-      globalThis.localStorage?.getItem(USE_BYPRODUCTS_KEY),
-    );
-  } catch (error) {
-    console.error('Byproduct-credit preference could not be loaded from localStorage.', error);
-    return DEFAULT_USE_BYPRODUCTS;
-  }
-}
-
-function loadExpandRecipesOnce(): boolean {
-  try {
-    // Defaults on: absence of a stored preference means "never explicitly turned off", not
-    // "off". Native has no persistence for this at all yet, so this default is also the only
-    // thing that makes Unique mode "stick" there.
-    return globalThis.localStorage?.getItem(EXPAND_RECIPES_ONCE_KEY) !== '0';
-  } catch (error) {
-    console.error('Expand-once graph preference could not be loaded from localStorage.', error);
-    return true;
-  }
-}
-
-function nodeDepthBucket(
-  node: ItemTreeNode,
-): 'root' | 'depth-1' | 'depth-2' | 'depth-3-plus' {
-  if (node.id === 'root' || node.ancestors.length === 0) return 'root';
-  if (node.ancestors.length === 1) return 'depth-1';
-  if (node.ancestors.length === 2) return 'depth-2';
-  return 'depth-3-plus';
-}
-
-import {AppIcon} from '../components/AppIcon';
-
 export function GraphScreen({
   treeId,
   buildId,
   rootKey: graphRootKey,
   recipeRef: graphRecipeRef,
   direction: graphDirection,
-  requestId: graphRequestId = 0,
   isActive = true,
   openTreeCount = 1,
   onClose,
@@ -603,13 +241,11 @@ export function GraphScreen({
   showGraphControls,
   onToggleGraphControls,
   onSwipeSuppressChange,
-  recipeImportJob = null,
-  onRecipeImportStart,
-  onRecipeImportComplete,
-  recipeImportNotice = null,
-  onRecipeImportNoticeChange,
-  recipeImportReport = null,
-  onRecipeImportReportChange,
+  treeToShow = null,
+  onTreeTaken,
+  onImportTree,
+  notice = null,
+  onDismissNotice,
 }: {
   /** Stable id of this open tree; every other tree open alongside it has its own instance. */
   treeId: number;
@@ -617,12 +253,10 @@ export function GraphScreen({
   rootKey: string;
   recipeRef: RecipeRef | null;
   direction: GraphDirection;
-  /** Bumped by changeGraphDirection/retry to reset this tree's own transient UI state. */
-  requestId?: number;
   /** Whether this is the currently focused tree among possibly several open side by side. */
   isActive?: boolean;
   openTreeCount?: number;
-  onClose?: () => void;
+  onClose: () => void;
   onOpenGuide?: () => void;
   interfaceZoom?: number;
   contentZoom?: number;
@@ -632,18 +266,16 @@ export function GraphScreen({
   onToggleGraphControls(): void;
   /** While true, the enclosing multi-tree pager must not swipe — a drag inside this tree is active. */
   onSwipeSuppressChange?: (suppressed: boolean) => void;
-  recipeImportJob?: {id: number; raw: string} | null;
-  onRecipeImportStart: (raw: string) => Promise<void>;
-  onRecipeImportComplete: () => void;
-  recipeImportNotice?: string | null;
-  onRecipeImportNoticeChange?: React.Dispatch<React.SetStateAction<string | null>>;
-  recipeImportReport?: RecipeImportReport | null;
-  onRecipeImportReportChange?: React.Dispatch<React.SetStateAction<RecipeImportReport | null>>;
+  /** A tree from a file or the account that this screen was opened for. */
+  treeToShow?: PortableRecipeTree | null;
+  /** The screen has `treeToShow` and will open it, so the app can let go of it. */
+  onTreeTaken: () => void;
+  onImportTree: (raw: string) => Promise<void>;
+  /** Something the app has to say about trees, such as one that could not be opened. */
+  notice?: string | null;
+  onDismissNotice: () => void;
 }) {
   const data = useData();
-  const activeRef = useRef(isActive);
-  activeRef.current = isActive;
-  useEffect(() => () => { activeRef.current = false; }, []);
   const account = useUser();
   // Shared with the resources tab: one list, so marking a tool in either place shows in both.
   const {catalysts, isCatalyst, setCatalyst} = useCatalystItems(
@@ -659,25 +291,36 @@ export function GraphScreen({
   } = useRecipeStages();
   const {
     openRecipeInGraph,
-    clearGraphTreeRecipe,
-    restoreGraph,
     openItem,
     tab,
-    setTab,
-    restoredLastTab,
     animateMobs,
-    changeGraphDirection: changeGraphDirectionForTree,
+    changeGraphDirection,
   } = useUi();
-  const changeGraphDirection = useCallback(
-    (direction: GraphDirection) => changeGraphDirectionForTree(treeId, direction),
-    [changeGraphDirectionForTree, treeId],
+  const itemNameFor = useCallback(
+    (key: string) => data.itemsByKey.get(key)?.n ?? key,
+    [data.itemsByKey],
   );
 
-  const [root, setRoot] = useState<ItemTreeNode | null>(null);
-  const rootRef = useRef<ItemTreeNode | null>(null);
-  rootRef.current = root;
+  const [root] = useState<ItemTreeNode>(() => ({...makeRoot(graphRootKey), buildId}));
+  /** Edits change the tree's nodes in place; this is what makes them show. */
   const [version, setVersion] = useState(0);
   const bump = useCallback(() => setVersion(v => v + 1), []);
+  /** The tree to bring back, until its recipes are here. Before that `root` stands alone. */
+  const [opening, setOpening] = useState<TreeToOpen | null>(() => {
+    if (treeToShow) return {kind: 'shared', tree: treeToShow};
+    // A recipe chosen elsewhere starts a new tree.
+    if (graphRecipeRef) return null;
+    const saved = loadGraphSession(data.descriptor);
+    const isThisTree =
+      saved !== null &&
+      (saved.buildId === undefined || saved.buildId === buildId) &&
+      saved.rootKey === graphRootKey &&
+      saved.direction === graphDirection;
+    return isThisTree ? {kind: 'saved', tree: saved} : null;
+  });
+  /** What this pack no longer has of the tree that was opened. */
+  const [incomplete, setIncomplete] = useState<BuiltTree | null>(null);
+  const [showLostBranches, setShowLostBranches] = useState(false);
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [pickerLookup, setPickerLookup] = useState<{
     requestId: number;
@@ -688,10 +331,10 @@ export function GraphScreen({
   const [showRootActions, setShowRootActions] = useState(false);
   const [showTreeShare, setShowTreeShare] = useState(false);
   const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null);
+  const [showMap, setShowMap] = useState(false);
+  const [mapSeen, setMapSeen] = useState(() => loadGraphToggle('mapSeen'));
   const [autoExpandSummary, setAutoExpandSummary] =
     useState<AutoExpandSummaryEntry[] | null>(null);
-  const [showRecipeImportDetails, setShowRecipeImportDetails] = useState(false);
-  useEffect(() => setShowRootActions(false), [graphRequestId]);
   useEffect(() => {
     if (tab !== 'graph') setShowRootActions(false);
   }, [tab]);
@@ -703,48 +346,40 @@ export function GraphScreen({
         ? `${tab}/source-lookup`
         : tab === 'graph' && nodeMenu
           ? 'graph/node-options'
-        : tab,
+          : tab === 'graph' && showMap
+            ? 'graph/map'
+            : tab,
     'modal',
-    isActive && (Boolean(drivingThePicker && (picker || pickerLookup)) || Boolean(tab === 'graph' && nodeMenu)),
+    isActive &&
+      (Boolean(drivingThePicker && (picker || pickerLookup)) ||
+        (tab === 'graph' && (nodeMenu !== null || showMap))),
   );
   const pickerGroupLoadsRef = useRef(new Set<string>());
   const pickerRequestIdRef = useRef(0);
-  const pendingRootChoiceRef = useRef<{
-    key: string;
-    direction: GraphDirection;
-    choice: SourceChoice;
-  } | null>(null);
-  const pendingGraphSessionRef = useRef<GraphSession | null>(null);
-  const graphSessionRestoreAttemptedRef = useRef(false);
-  const builtRequestRef = useRef<string | null>(null);
-  const restoringGraphSessionRef = useRef(recipeImportJob !== null);
-  const recipeImportRestoreAttemptedRef = useRef<number | null>(null);
-  const [compactMode, setCompactMode] = useState(loadCompactMode);
-  const [radialLayout, setRadialLayout] = useState(loadRadialLayout);
+  const warnedUnsavedRef = useRef(false);
+  const [compactMode, setCompactMode] = useState(() => loadGraphToggle('compact'));
+  const [radialLayout, setRadialLayout] = useState(() => loadGraphToggle('radial'));
   // The controls wrap onto as many rows as the screen width forces, so the panels below them
   // cannot assume a fixed single-row height without ending up underneath the buttons.
   const [controlsHeight, setControlsHeight] = useState(0);
   const [showMoreControls, setShowMoreControls] = useState(false);
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
-  const [lowDetailEnabled, setLowDetailEnabled] = useState(loadLowDetailMode);
-  const [useByproducts, setUseByproducts] = useState(loadUseByproducts);
-  const [expandRecipesOnce, setExpandRecipesOnce] = useState(loadExpandRecipesOnce);
+  const [lowDetailEnabled, setLowDetailEnabled] = useState(() => Platform.OS !== 'web' || loadGraphToggle('fastZoom'));
+  const [useByproducts, setUseByproducts] = useState(() => loadGraphToggle('byproducts'));
+  const [expandRecipesOnce, setExpandRecipesOnce] = useState(() => loadGraphToggle('unique'));
   const expandRecipesOnceRef = useRef(expandRecipesOnce);
   expandRecipesOnceRef.current = expandRecipesOnce;
-  useEffect(() => {
-    const storedPreference = loadExpandRecipesOnce();
-    expandRecipesOnceRef.current = storedPreference;
-    setExpandRecipesOnce(storedPreference);
-  }, [graphRequestId]);
   // Graph options chosen on another device arrive through account sync; show them at once.
   useEffect(
     () =>
       onSettingsApplied(keys => {
-        if (keys.includes(COMPACT_MODE_KEY)) setCompactMode(loadCompactMode());
-        if (keys.includes(RADIAL_LAYOUT_KEY)) setRadialLayout(loadRadialLayout());
-        if (keys.includes(USE_BYPRODUCTS_KEY)) setUseByproducts(loadUseByproducts());
-        if (keys.includes(EXPAND_RECIPES_ONCE_KEY)) {
-          const synced = loadExpandRecipesOnce();
+        if (keys.includes(graphToggleKey('compact'))) setCompactMode(loadGraphToggle('compact'));
+        if (keys.includes(graphToggleKey('radial'))) setRadialLayout(loadGraphToggle('radial'));
+        if (keys.includes(graphToggleKey('byproducts'))) {
+          setUseByproducts(loadGraphToggle('byproducts'));
+        }
+        if (keys.includes(graphToggleKey('unique'))) {
+          const synced = loadGraphToggle('unique');
           expandRecipesOnceRef.current = synced;
           setExpandRecipesOnce(synced);
         }
@@ -753,7 +388,7 @@ export function GraphScreen({
   );
   const pendingRecipeExpansionOwnersRef = useRef(new Map<string, ItemTreeNode>());
   const [exportingTree, setExportingTree] = useState(false);
-  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const preferredSourceIsAvailable = useCallback(
     (itemKey: string, source: PreferredSource) => {
       const indexed = data.index[itemKey];
@@ -873,7 +508,7 @@ export function GraphScreen({
         setPreferredSources(next);
       } catch (error) {
         console.error('Signed-in recipe favorites could not be synchronized.', error);
-        setExportMessage('Signed-in favorites could not be synchronized.');
+        setMessage('Signed-in favorites could not be synchronized.');
       }
     })();
     return () => {
@@ -896,63 +531,28 @@ export function GraphScreen({
     setAutoExpandSummary(null);
   }, [data.descriptor.slug, data.descriptor.publicationId]);
 
-  const [transform, setTransform] = useState<GraphTransform>({x: 60, y: 60, scale: 1});
+  const viewportRef = useRef({w: 0, h: 0});
+  const [viewportSize, setViewportSize] = useState({w: 0, h: 0});
+  const nodeCountRef = useRef(0);
+  const {
+    transform,
+    cullingTransform,
+    transformRef,
+    applyTransform,
+    scheduleTransform,
+    movingStyle,
+    watchTransform,
+  } = useGraphTransform(viewportRef, nodeCountRef);
   const [isPanning, setIsPanning] = useState(false);
 
   useEffect(() => {
     if (!isActive || tab !== 'graph') setIsPanning(false);
   }, [isActive, tab]);
-  const transformRef = useRef(transform);
-  transformRef.current = transform;
   const displayTransform = graphDisplayTransform(
     transform,
     Platform.OS === 'web' && typeof window !== 'undefined' ? window.devicePixelRatio : 1,
   );
-  const applyTransform = useCallback((next: GraphTransform) => {
-    // Gesture events may arrive before React commits the preceding render. Keep
-    // the imperative reference synchronized so every event sees the newest transform.
-    transformRef.current = next;
-    setTransform(next);
-    setCullingTransform(next);
-  }, []);
-  /**
-   * Pointer and touch move events arrive far faster than the screen refreshes -- a high-polling
-   * mouse reports hundreds of times a second, and a finger is not much kinder -- and rendering the
-   * graph once per event meant most of those renders were thrown away before anything was drawn.
-   * Gesture updates are coalesced to one render per frame; everything else still applies at once,
-   * since a tap or a fit is a single change the user is waiting on.
-   */
-  const pendingTransformRef = useRef<GraphTransform | null>(null);
-  const transformFrameRef = useRef(0);
-  const scheduleTransform = useCallback((next: GraphTransform) => {
-    transformRef.current = next;
-    pendingTransformRef.current = next;
-    if (transformFrameRef.current !== 0) return;
-    transformFrameRef.current = requestAnimationFrame(() => {
-      transformFrameRef.current = 0;
-      const pending = pendingTransformRef.current;
-      pendingTransformRef.current = null;
-      if (!pending) return;
-      setTransform(pending);
-      setCullingTransform(current =>
-        shouldRecomputeCulling(current, pending) ? pending : current,
-      );
-    });
-  }, []);
-  useEffect(
-    () => () => {
-      if (transformFrameRef.current !== 0) cancelAnimationFrame(transformFrameRef.current);
-    },
-    [],
-  );
-  const viewportRef = useRef({w: 0, h: 0});
-  const [viewportSize, setViewportSize] = useState({w: 0, h: 0});
-  const [cullingTransform, setCullingTransform] = useState<GraphTransform>({
-    x: 60,
-    y: 60,
-    scale: 1,
-  });
-  const needsFitRef = useRef(false);
+  const needsFitRef = useRef(true);
   const wrapRef = useRef<View>(null);
   const anchorRef = useRef<View>(null);
 
@@ -1093,257 +693,113 @@ export function GraphScreen({
     [data.descriptor, reportLocalChoice],
   );
 
+  /** Stop preferring a recipe that turned out to be one the graph never shows. */
+  const forgetPreferredRecipe = useCallback(
+    (itemKey: string, ref: RecipeRef) => {
+      const stored = preferredSourcesRef.current[itemKey];
+      if (stored?.t !== 'recipe') return;
+      if (recipeRefKey(stored.ref) === recipeRefKey(ref)) setPreferredSource(itemKey, null);
+    },
+    [setPreferredSource],
+  );
+
+  const recipeTreeContext = useCallback(
+    (): RecipeTreeContext => ({
+      categories: data.categories,
+      itemsByKey: data.itemsByKey,
+      direction: graphDirection,
+      catalysts: catalystsRef.current,
+      retentionOverrides: manualRetentionOverridesRef.current,
+    }),
+    [data.categories, data.itemsByKey, graphDirection],
+  );
+
+  const reopenOrphanedRecipesRef = useRef<() => void>(() => {});
   const applyChoiceRef = useRef<
-    | ((
-        node: ItemTreeNode,
-        choice: SourceChoice,
-        options?: {renderUpdates?: boolean; expansionBudget?: ExpansionBudget},
-      ) => void)
-    | null
+    ((node: ItemTreeNode, choice: SourceChoice, options?: ExpansionOptions) => void) | null
   >(null);
 
   const expandRecipe = useCallback(
     async (
       node: ItemTreeNode,
-      ref: RecipeRef,
-      {
-        allowFluidTransfer = false,
-        expandPreferredChildren = true,
-        recordHistory = true,
-        ingredientSelections,
-        renderUpdates = true,
-        expansionBudget,
-      }: {
-        allowFluidTransfer?: boolean;
-        expandPreferredChildren?: boolean;
-        recordHistory?: boolean;
-        ingredientSelections?: IngredientSelections;
-        renderUpdates?: boolean;
-        /** Present only for the automatic cascade; a deliberate Auto expand passes none. */
-        expansionBudget?: ExpansionBudget;
-      } = {},
+      expansion: DeferredRecipeExpansion,
+      {partOfRun = false, budget}: ExpansionOptions = {},
     ): Promise<boolean> => {
+      const {ref} = expansion;
       node.loading = true;
-      if (renderUpdates) bump();
+      if (!partOfRun) bump();
       try {
         const [recipe] = await withRecipeLoadTimeout(
           data.getRecipes([ref]),
           `Recipe ${ref.join(':')}`,
         );
-        const cat = data.categories[ref[0]];
-        if (!recipe || !cat || recipe.err) {
-          console.error('The selected graph recipe is unavailable or invalid.', {
-            itemKey: node.key,
-            recipeRef: ref,
-            recipeLoaded: !!recipe,
-            categoryLoaded: !!cat,
-            recipeError: recipe?.err,
-          });
-          return false;
-        }
-        const selectedRecipe = applyIngredientSelections(recipe, ingredientSelections);
-        if (isRedundantFluidContainerRecipe(selectedRecipe, data.itemsByKey)) {
-          console.info('A redundant fluid-container recipe was excluded from the graph.', {
-            itemKey: node.key,
-            recipeRef: ref,
-          });
-          const stored = preferredSourcesRef.current[node.key];
-          if (
-            stored?.t === 'recipe' &&
-            stored.ref[0] === ref[0] &&
-            stored.ref[1] === ref[1]
-          ) {
-            setPreferredSource(node.key, null);
-          }
-          return false;
-        }
-        if (
-          !allowFluidTransfer &&
-          isFluidContainerTransferRecipe(selectedRecipe, data.itemsByKey, cat)
-        ) {
-          console.info('A fluid container-transfer recipe was suppressed by the default filter.', {
-            itemKey: node.key,
-            recipeRef: ref,
-          });
-          const stored = preferredSourcesRef.current[node.key];
-          if (
-            stored?.t === 'recipe' &&
-            stored.ref[0] === ref[0] &&
-            stored.ref[1] === ref[1]
-          ) {
-            setPreferredSource(node.key, null);
-          }
-          return false;
-        }
-        if (graphDirection === 'outputs') {
-          const anchor = recipeChildrenForDirection(selectedRecipe, 'inputs').find(
-            input =>
-              input.key === node.key || input.alternatives.includes(node.key),
-          );
-          if (!anchor) {
-            console.error('An output-directed recipe does not use its graph anchor item.', {
-              itemKey: node.key,
-              recipeRef: ref,
-            });
-            return false;
-          }
-          node.amount = anchor.amount;
-        } else if (node.id === 'root') {
-          const output = slotSummary(selectedRecipe.out).find(
-            candidate =>
-              candidate.key === node.key || candidate.alternatives.includes(node.key),
-          );
-          if (!output) {
-            console.error('An ingredient-directed root recipe does not produce its graph root item.', {
-              itemKey: node.key,
-              recipeRef: ref,
-            });
-            return false;
-          }
-          node.amount = output.amount;
-        }
-        const sourceId = `${node.id}.s`;
-        const childSpecs = recipeChildrenForDirection(selectedRecipe, graphDirection);
-        const children = childSpecs.map((spec, i) => {
-          const requirementId = childRequirementId(node, ref, i, graphDirection);
-          const retentionOverride = catalystOverride(catalystsRef.current, {
-            id: `${sourceId}.${i}`, key: spec.key, requirementId,
-          }) ?? (graphDirection === 'inputs'
-            ? manualRetentionOverrideFor(manualRetentionOverridesRef.current, ref, spec.key)
-            : undefined);
-          // A node the user called a tool is one again when this branch is built back, which is what
-          // makes the mark survive a collapse, a recipe change further up, or a restart.
-          const nonConsumed = retentionOverride ?? spec.nonConsumed;
-          const child: ItemTreeNode = {
-            id: `${sourceId}.${i}`,
-            requirementId,
-            key: spec.key,
-            amount: spec.amount,
-            variantCount: spec.variants,
-            alternatives: spec.alternatives,
-            selectionKey:
-              Object.entries(ingredientSelections ?? {}).find(
-                ([selectionKey, selectedKey]) =>
-                  selectedKey === spec.key && spec.alternatives.includes(selectionKey),
-              )?.[0] ?? spec.key,
-            tag: spec.tag,
-            nonConsumed,
-            retentionMode:
-              retentionOverride === undefined
-                ? spec.retentionMode
-                : retentionOverride
-                  ? 'reusable'
-                  : undefined,
-            retentionUses:
-              retentionOverride === undefined ? spec.retentionUses : undefined,
-            consumptionProbability:
-              spec.probabilityRole === 'consume' && !nonConsumed
-                ? spec.probability
-                : undefined,
-            productionProbability:
-              spec.probabilityRole === 'produce' ? spec.probability : undefined,
-            ancestors: [...node.ancestors, node.key],
-            cyclic: node.ancestors.includes(spec.key) || spec.key === node.key,
-          };
-          return child;
-        });
-        node.collapsedSource = undefined;
-        node.source = {
-          id: sourceId,
-          kind: 'recipe',
-          ref,
-          recipe: selectedRecipe,
-          dir: cat.dir,
-          catTitle: recipeDisplayTitle(cat.title, recipe),
-          direction: graphDirection,
-          ingredientSelections:
-            ingredientSelections && Object.keys(ingredientSelections).length > 0
-              ? {...ingredientSelections}
-              : undefined,
-          allowFluidTransfer: allowFluidTransfer || undefined,
-          inputs: children,
-        };
-        if (node.id === 'root' && recordHistory) {
+        const refusal = attachRecipe(node, expansion, recipe, recipeTreeContext());
+        if (refusal === 'hidden') forgetPreferredRecipe(node.key, ref);
+        if (refusal) return false;
+        if (partOfRun) return true;
+
+        if (node.id === 'root') {
           recordRecipeHistory(data.descriptor, {
             itemKey: node.key,
             ref,
-            title: recipeDisplayTitle(cat.title, recipe),
+            title: node.source!.catTitle!,
             recipeId: recipe.id ?? null,
             openedAt: Date.now(),
             direction: graphDirection,
           });
         }
-        if (expandPreferredChildren) {
-          // The budget learns the tree's width from each level as it lands, so a pack that
-          // branches ten ways stops after two levels while a near-linear chain keeps going.
-          expansionBudget?.record(children.length);
-          for (const child of children) {
-            if (child.cyclic) continue;
-            if (expansionBudget && !expansionBudget.allowsDepth(child.ancestors.length)) {
-              continue;
-            }
-            const preferred =
-              graphDirection === 'inputs'
-                ? preferredSourceFor(child.key, child.alternatives)
-                : null;
-            if (preferred) {
-              applyChoiceRef.current?.(child, preferred, {expansionBudget});
-            }
-          }
+        // The budget learns the tree's width from each level as it lands, so a pack that
+        // branches ten ways stops after two levels while a near-linear chain keeps going.
+        const children = node.source!.inputs;
+        budget?.record(children.length);
+        for (const child of children) {
+          if (child.cyclic) continue;
+          if (budget && !budget.allowsDepth(child.ancestors.length)) continue;
+          const preferred = preferredSourceFor(child.key, child.alternatives);
+          if (preferred) applyChoiceRef.current?.(child, preferred, {budget});
         }
         return true;
       } catch (error) {
         console.error('The selected graph recipe could not be expanded.', error);
         if (error instanceof RecipeLoadTimeoutError) {
-          setExportMessage(`${error.message} Tap the item to try again.`);
+          setMessage(`${error.message} Tap the item to try again.`);
         }
         return false;
       } finally {
         node.loading = false;
-        if (renderUpdates) bump();
+        if (!partOfRun) bump();
       }
     },
-    [data, bump, graphDirection, preferredSourceFor, setPreferredSource],
+    [bump, data, forgetPreferredRecipe, graphDirection, preferredSourceFor, recipeTreeContext],
   );
 
   /** Replace every eligible occurrence with the newly preferred source. */
   const applyPreferredSourceAcrossTree = useCallback(
-    (target: ItemTreeNode, choice: SourceChoice, expansionBudget?: ExpansionBudget) => {
-      const currentRoot = rootRef.current;
-      const matches = preferredSourceTargets(currentRoot, target);
+    (target: ItemTreeNode, choice: SourceChoice, budget: ExpansionBudget) => {
+      const matches = preferredSourceTargets(root, target);
       for (const match of matches) {
-        if (match.source) releaseByproductFulfillments(currentRoot, match);
+        if (match.source) releaseByproductFulfillments(root, match);
         match.source = undefined;
         match.collapsedSource = undefined;
+        match.deferredRecipeExpansion = undefined;
       }
-      for (const match of matches) {
-        applyChoiceRef.current?.(match, choice, {expansionBudget});
-      }
+      for (const match of matches) applyChoiceRef.current?.(match, choice, {budget});
+      reopenOrphanedRecipesRef.current();
     },
-    [],
+    [root],
   );
 
   const applyRecipeChoice = useCallback(
     async (
       node: ItemTreeNode,
-      choice: RecipeSourceChoice,
-      {
-        expandPreferredChildren = true,
-        renderUpdates = true,
-        recordHistory = true,
-        expansionBudget,
-      }: {
-        expandPreferredChildren?: boolean;
-        renderUpdates?: boolean;
-        recordHistory?: boolean;
-        expansionBudget?: ExpansionBudget;
-      } = {},
+      choice: DeferredRecipeExpansion,
+      options: ExpansionOptions = {},
     ): Promise<boolean> => {
       const identity = recipeExpansionIdentity(node.key, graphDirection, choice);
       if (expandRecipesOnceRef.current) {
         const owner =
           findRecipeExpansionOwner(
-            rootRef.current,
+            root,
             node.key,
             graphDirection,
             choice,
@@ -1352,16 +808,10 @@ export function GraphScreen({
         if (owner && owner !== node) {
           node.source = undefined;
           node.collapsedSource = undefined;
-          node.deferredRecipeExpansion = {
-            ref: [...choice.ref],
-            ...(choice.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
-            ...(choice.ingredientSelections
-                ? {ingredientSelections: {...choice.ingredientSelections}}
-                : {}),
-          };
+          node.deferredRecipeExpansion = copyRecipeExpansion(choice);
           // Deferring a duplicate changes expansion ownership, not the user's
           // viewport intent. Preserve the current pan and zoom transform.
-          if (renderUpdates) bump();
+          if (!options.partOfRun) bump();
           return true;
         }
       }
@@ -1369,14 +819,7 @@ export function GraphScreen({
       node.deferredRecipeExpansion = undefined;
       pendingRecipeExpansionOwnersRef.current.set(identity, node);
       try {
-        const expanded = await expandRecipe(node, choice.ref, {
-          allowFluidTransfer: choice.allowFluidTransfer === true,
-          ingredientSelections: choice.ingredientSelections,
-          expandPreferredChildren,
-          renderUpdates,
-          recordHistory,
-          expansionBudget,
-        });
+        const expanded = await expandRecipe(node, choice, options);
         if (!expanded) {
           console.error('The requested recipe expansion could not claim its graph position.', {
             nodeId: node.id,
@@ -1395,174 +838,18 @@ export function GraphScreen({
   );
 
   const applyChoice = useCallback(
-    (
-      node: ItemTreeNode,
-      choice: SourceChoice,
-      {renderUpdates = true, expansionBudget}: {
-        renderUpdates?: boolean;
-        expansionBudget?: ExpansionBudget;
-      } = {},
-    ) => {
+    (node: ItemTreeNode, choice: SourceChoice, options: ExpansionOptions = {}) => {
       if (blockRecursiveExpansion(node, 'apply source choice')) return;
       if (choice.t === 'recipe') {
-        void applyRecipeChoice(node, choice, {renderUpdates, expansionBudget});
+        void applyRecipeChoice(node, choice, options);
         return;
       }
-      node.deferredRecipeExpansion = undefined;
-      node.collapsedSource = undefined;
-      const sourceId = `${node.id}.s`;
-      node.source =
-        choice.t === 'mob'
-          ? {id: sourceId, kind: 'mob', mob: choice.mob, stat: choice.stat, inputs: []}
-          : {id: sourceId, kind: 'block', blockKey: choice.blockKey, stat: choice.stat, inputs: []};
-      if (renderUpdates) bump();
+      attachDrop(node, choice);
+      if (!options.partOfRun) bump();
     },
     [applyRecipeChoice, bump],
   );
   applyChoiceRef.current = applyChoice;
-
-  const restoreExpandedGraph = useCallback(
-    async (newRoot: ItemTreeNode, session: GraphSession) => {
-      try {
-        if (session.direction !== graphDirection) {
-          throw new Error(
-            `Saved graph direction ${session.direction} does not match active direction ${graphDirection}.`,
-          );
-        }
-        const restoredNodesByPath = new Map<string, ItemTreeNode>();
-        const foldedNodes: ItemTreeNode[] = [];
-        const reconstructionFailures: Array<{
-          path: number[];
-          itemKey: string;
-          error: string;
-        }> = [];
-        let dependentSelectionCount = 0;
-        let restoredSelectionCount = 0;
-        newRoot.productionPlan = session.productionPlan
-          ? {...session.productionPlan}
-          : undefined;
-        for (const selection of session.selections) {
-          const pathKey = selection.path.join('.');
-          if (
-            selection.path.length > 0 &&
-            !restoredNodesByPath.has(selection.path.slice(0, -1).join('.'))
-          ) {
-            dependentSelectionCount += 1;
-            continue;
-          }
-          try {
-            const node = nodeForStoredSelection(
-              newRoot,
-              selection,
-              restoredNodesByPath,
-            );
-            if (isRecursiveItemNode(node)) {
-              throw new Error(
-                `Saved graph tries to expand recursive item ${JSON.stringify(node.key)}.`,
-              );
-            }
-            if (selection.source.kind === 'recipe') {
-              if (selection.deferred) {
-                node.deferredRecipeExpansion = {
-                  ref: [...selection.source.ref],
-                  ...(selection.source.allowFluidTransfer
-                    ? {allowFluidTransfer: true as const}
-                    : {}),
-                  ...(selection.source.ingredientSelections
-                    ? {ingredientSelections: {...selection.source.ingredientSelections}}
-                    : {}),
-                };
-                restoredNodesByPath.set(pathKey, node);
-                restoredSelectionCount += 1;
-                continue;
-              }
-              const expanded = await expandRecipe(node, selection.source.ref, {
-                allowFluidTransfer: selection.source.allowFluidTransfer === true,
-                ingredientSelections: selection.source.ingredientSelections,
-                expandPreferredChildren: false,
-                recordHistory: false,
-              });
-              if (!expanded) {
-                throw new Error(
-                  `Saved recipe ${selection.source.ref.join(':')} could not be reconstructed.`,
-                );
-              }
-            } else {
-              const storedSource = selection.source;
-              const sourceChoice = choicesFor(node.key, session.direction).find(choice =>
-                storedSource.kind === 'mob'
-                  ? choice.t === 'mob' && choice.mob.id === storedSource.mobId
-                  : choice.t === 'block' && choice.blockKey === storedSource.blockKey,
-              );
-              if (!sourceChoice) {
-                throw new Error(
-                  `Saved ${selection.source.kind} source for ${JSON.stringify(node.key)} is unavailable.`,
-                );
-              }
-              applyChoice(node, sourceChoice);
-            }
-            restoredNodesByPath.set(pathKey, node);
-            if (selection.collapsed) foldedNodes.push(node);
-            restoredSelectionCount += 1;
-          } catch (error) {
-            reconstructionFailures.push({
-              path: selection.path,
-              itemKey: selection.itemKey,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Unknown graph reconstruction failure.',
-            });
-          }
-        }
-        // Rebuild descendants before folding their ancestors. Folding never discards a selection.
-        for (const node of foldedNodes) {
-          node.collapsedSource = node.source;
-          node.source = undefined;
-        }
-        const skippedSelectionCount =
-          reconstructionFailures.length + dependentSelectionCount;
-        if (skippedSelectionCount > 0) {
-          console.warn('A saved graph was reconstructed partially.', {
-            restoredSelectionCount,
-            reconstructionFailures,
-            dependentSelectionCount,
-          });
-          const reconstructionMessage =
-            `Reconstruction kept ${restoredSelectionCount} selections and skipped ` +
-            `${skippedSelectionCount} invalid or dependent selections.`;
-          onRecipeImportNoticeChange?.(current =>
-            current ? `${current} ${reconstructionMessage}` : reconstructionMessage,
-          );
-          setExportMessage(current =>
-            current?.startsWith('Opened partial tree:')
-              ? `${current} ${reconstructionMessage}`
-              : `Opened partial tree: ${reconstructionMessage}`,
-          );
-        }
-        needsFitRef.current = true;
-      } catch (error) {
-        console.error('The saved graph could not be reconstructed; its snapshot was discarded.', error);
-        clearGraphSession(data.descriptor, buildId);
-        const cleanRoot = {...makeRoot(session.rootKey), buildId};
-        rootRef.current = cleanRoot;
-        setRoot(cleanRoot);
-        needsFitRef.current = true;
-      } finally {
-        restoringGraphSessionRef.current = false;
-        bump();
-      }
-    },
-    [
-      applyChoice,
-      bump,
-      choicesFor,
-      data.descriptor,
-      expandRecipe,
-      graphDirection,
-      onRecipeImportNoticeChange,
-    ],
-  );
 
   const pickerEntryFor = useCallback(
     (
@@ -1575,7 +862,6 @@ export function GraphScreen({
         direction === 'inputs' ? preferredSourcesRef.current[targetKey] : undefined;
       const favoritePrefix =
         currentPreferred && choiceMatchesPreference(choice, currentPreferred) ? '★ ' : '';
-      const itemName = (key: string) => data.itemsByKey.get(key)?.n ?? key;
       if (choice.t === 'recipe') {
         const presentedRecipe = recipe
           ? applyIngredientSelections(recipe, choice.ingredientSelections)
@@ -1645,7 +931,7 @@ export function GraphScreen({
               : undefined,
             machineKey: category?.catalysts[0],
             machineLabel: category?.catalysts[0]
-              ? itemName(category.catalysts[0])
+              ? itemNameFor(category.catalysts[0])
               : undefined,
           },
         };
@@ -1654,7 +940,7 @@ export function GraphScreen({
         return {
           choice,
           option: {
-            label: `${favoritePrefix}Mining · ${itemName(choice.blockKey)}`,
+            label: `${favoritePrefix}Mining · ${itemNameFor(choice.blockKey)}`,
             groupKey: 'physical:mining',
             groupLabel: 'Mining',
             sublabel: formatDropStat(choice.stat),
@@ -1679,146 +965,156 @@ export function GraphScreen({
       target: ItemTreeNode,
       byproductCoverage?: NodeByproductCoverage,
       direction: GraphDirection = graphDirection,
+      everywhere = false,
     ) => {
       if (blockRecursiveExpansion(target, 'open source picker')) return;
       const requestId = ++pickerRequestIdRef.current;
-      const itemName = data.itemsByKey.get(target.key)?.n ?? target.key;
+      const itemName = itemNameFor(target.key);
       const lookupTitle =
         direction === 'outputs' ? `Find uses for ${itemName}` : `Find recipes for ${itemName}`;
       setPickerLookup({requestId, title: lookupTitle});
       try {
-      const currentPreferred =
-        direction === 'inputs' ? preferredSourcesRef.current[target.key] : undefined;
-      const allChoices = choicesFor(target.key, direction, target.alternatives);
-      const physicalChoices = allChoices.filter(choice => choice.t !== 'recipe');
-      const recipeChoices = allChoices.filter(
-        (choice): choice is RecipeSourceChoice => choice.t === 'recipe',
-      );
-      const plan = planRecipePickerChoices(
-        recipeChoices,
-        data.categories,
-        MAX_RECIPE_PICKER_CHOICES,
-      );
-      const recipesByRef = new Map<string, Awaited<ReturnType<typeof data.getRecipes>>[number]>();
-      const standardRecipeChoices: RecipeSourceChoice[] = [];
-      const fluidTransferChoices: RecipeSourceChoice[] = [];
-      const loadedRefKeys = new Set<string>();
-      let identifiedFluidTransferCount = 0;
-      let excludedRedundantContainerCount = 0;
-      const initialRecipes = await withRecipeLoadTimeout(
-        data.getRecipes(plan.initialChoices.map(choice => choice.ref)),
-        `Recipes for ${itemName}`,
-      );
-      plan.initialChoices.forEach((choice, index) => {
-        const recipe = initialRecipes[index];
-        const refKey = recipeRefKey(choice.ref);
-        recipesByRef.set(refKey, recipe);
-        loadedRefKeys.add(refKey);
-        if (isRedundantFluidContainerRecipe(recipe, data.itemsByKey)) {
-          excludedRedundantContainerCount += 1;
-          return;
-        }
-        if (
-          isFluidContainerTransferRecipe(
-            recipe,
-            data.itemsByKey,
-            data.categories[choice.ref[0]],
-          )
-        ) {
-          identifiedFluidTransferCount += 1;
-          fluidTransferChoices.push({...choice, allowFluidTransfer: true});
-        } else {
-          standardRecipeChoices.push(choice);
-        }
-      });
-
-      // Preserve a saved source even when it is a later variant in a staged group.
-      if (currentPreferred?.t === 'recipe') {
-        const preferredChoice = recipeChoices.find(choice =>
-          choiceMatchesPreference(choice, currentPreferred),
+        const currentPreferred =
+          direction === 'inputs' ? preferredSourcesRef.current[target.key] : undefined;
+        const allChoices = choicesFor(target.key, direction, target.alternatives);
+        const physicalChoices = allChoices.filter(choice => choice.t !== 'recipe');
+        const recipeChoices = allChoices.filter(
+          (choice): choice is RecipeSourceChoice => choice.t === 'recipe',
         );
-        if (preferredChoice && !recipesByRef.has(recipeRefKey(preferredChoice.ref))) {
-          const [recipe] = await data.getRecipes([preferredChoice.ref]);
-          const preferredRefKey = recipeRefKey(preferredChoice.ref);
-          recipesByRef.set(preferredRefKey, recipe);
-          loadedRefKeys.add(preferredRefKey);
+        const plan = planRecipePickerChoices(
+          recipeChoices,
+          data.categories,
+          MAX_RECIPE_PICKER_CHOICES,
+        );
+        const recipesByRef = new Map<string, Awaited<ReturnType<typeof data.getRecipes>>[number]>();
+        const standardRecipeChoices: RecipeSourceChoice[] = [];
+        const fluidTransferChoices: RecipeSourceChoice[] = [];
+        const loadedRefKeys = new Set<string>();
+        let identifiedFluidTransferCount = 0;
+        let excludedRedundantContainerCount = 0;
+        const initialRecipes = await withRecipeLoadTimeout(
+          data.getRecipes(plan.initialChoices.map(choice => choice.ref)),
+          `Recipes for ${itemName}`,
+        );
+        plan.initialChoices.forEach((choice, index) => {
+          const recipe = initialRecipes[index];
+          const refKey = recipeRefKey(choice.ref);
+          recipesByRef.set(refKey, recipe);
+          loadedRefKeys.add(refKey);
           if (isRedundantFluidContainerRecipe(recipe, data.itemsByKey)) {
             excludedRedundantContainerCount += 1;
-          } else if (
+            return;
+          }
+          if (
             isFluidContainerTransferRecipe(
               recipe,
               data.itemsByKey,
-              data.categories[preferredChoice.ref[0]],
+              data.categories[choice.ref[0]],
             )
           ) {
             identifiedFluidTransferCount += 1;
-            const explicitChoice = {...preferredChoice, allowFluidTransfer: true as const};
-            fluidTransferChoices.push(explicitChoice);
+            fluidTransferChoices.push({...choice, allowFluidTransfer: true});
           } else {
-            standardRecipeChoices.push(preferredChoice);
+            standardRecipeChoices.push(choice);
+          }
+        });
+
+        // Preserve a saved source even when it is a later variant in a staged group.
+        if (currentPreferred?.t === 'recipe') {
+          const preferredChoice = recipeChoices.find(choice =>
+            choiceMatchesPreference(choice, currentPreferred),
+          );
+          if (preferredChoice && !recipesByRef.has(recipeRefKey(preferredChoice.ref))) {
+            const [recipe] = await data.getRecipes([preferredChoice.ref]);
+            const preferredRefKey = recipeRefKey(preferredChoice.ref);
+            recipesByRef.set(preferredRefKey, recipe);
+            loadedRefKeys.add(preferredRefKey);
+            if (isRedundantFluidContainerRecipe(recipe, data.itemsByKey)) {
+              excludedRedundantContainerCount += 1;
+            } else if (
+              isFluidContainerTransferRecipe(
+                recipe,
+                data.itemsByKey,
+                data.categories[preferredChoice.ref[0]],
+              )
+            ) {
+              identifiedFluidTransferCount += 1;
+              const explicitChoice = {...preferredChoice, allowFluidTransfer: true as const};
+              fluidTransferChoices.push(explicitChoice);
+            } else {
+              standardRecipeChoices.push(preferredChoice);
+            }
           }
         }
-      }
 
-      if (excludedRedundantContainerCount > 0) {
-        console.info('Redundant fluid-container recipes were excluded from the source picker.', {
-          itemKey: target.key,
-          excludedRecipes: excludedRedundantContainerCount,
-        });
-      }
+        if (excludedRedundantContainerCount > 0) {
+          console.info('Redundant fluid-container recipes were excluded from the source picker.', {
+            itemKey: target.key,
+            excludedRecipes: excludedRedundantContainerCount,
+          });
+        }
 
-      const remainingRecipeChoices: Record<string, RecipeSourceChoice[]> = {};
-      const recipeGroupProgress: Record<string, PickerGroupProgress> = {};
-      for (const group of plan.groups) {
-        const remaining = group.choices.filter(
-          choice => !loadedRefKeys.has(recipeRefKey(choice.ref)),
-        );
-        remainingRecipeChoices[group.groupKey] = remaining;
-        recipeGroupProgress[group.groupKey] = {
-          loaded: group.choices.length - remaining.length,
-          total: group.choices.length,
-        };
-      }
+        const remainingRecipeChoices: Record<string, RecipeSourceChoice[]> = {};
+        const recipeGroupProgress: Record<string, PickerGroupProgress> = {};
+        for (const group of plan.groups) {
+          const remaining = group.choices.filter(
+            choice => !loadedRefKeys.has(recipeRefKey(choice.ref)),
+          );
+          remainingRecipeChoices[group.groupKey] = remaining;
+          recipeGroupProgress[group.groupKey] = {
+            loaded: group.choices.length - remaining.length,
+            total: group.choices.length,
+          };
+        }
 
-      const withCurrentPreference = (
-        choice: RecipeSourceChoice,
-      ): RecipeSourceChoice =>
-        currentPreferred?.t === 'recipe' &&
-        choiceMatchesPreference(choice, currentPreferred)
-          ? {
-              ...choice,
-              ...(currentPreferred.allowFluidTransfer
-                ? {allowFluidTransfer: true as const}
-                : {}),
-              ...(currentPreferred.ingredientSelections
-                ? {
-                    ingredientSelections: {
-                      ...currentPreferred.ingredientSelections,
-                    },
-                  }
-                : {}),
-            }
-          : choice;
-      if (requestId !== pickerRequestIdRef.current) {
-        console.info('A stale recipe-source picker request was discarded.', {
-          itemKey: target.key,
+        const withCurrentPreference = (
+          choice: RecipeSourceChoice,
+        ): RecipeSourceChoice =>
+          currentPreferred?.t === 'recipe' &&
+          choiceMatchesPreference(choice, currentPreferred)
+            ? {
+                ...choice,
+                ...(currentPreferred.allowFluidTransfer
+                  ? {allowFluidTransfer: true as const}
+                  : {}),
+                ...(currentPreferred.ingredientSelections
+                  ? {
+                      ingredientSelections: {
+                        ...currentPreferred.ingredientSelections,
+                      },
+                    }
+                  : {}),
+              }
+            : choice;
+        if (requestId !== pickerRequestIdRef.current) {
+          console.info('A stale recipe-source picker request was discarded.', {
+            itemKey: target.key,
+            requestId,
+            currentRequestId: pickerRequestIdRef.current,
+          });
+          return;
+        }
+        setPicker({
           requestId,
-          currentRequestId: pickerRequestIdRef.current,
-        });
-        return;
-      }
-      setPicker({
-        requestId,
-        direction,
-        title:
-          direction === 'outputs'
-            ? `Use ${itemName} to produce`
-            : `Obtain ${itemName}`,
-        standardEntries: [
-          ...physicalChoices.map(choice =>
-            pickerEntryFor(target.key, choice, undefined, direction),
-          ),
-          ...standardRecipeChoices.map(choice =>
+          direction,
+          title:
+            direction === 'outputs'
+              ? `Use ${itemName} to produce`
+              : `Obtain ${itemName}`,
+          standardEntries: [
+            ...physicalChoices.map(choice =>
+              pickerEntryFor(target.key, choice, undefined, direction),
+            ),
+            ...standardRecipeChoices.map(choice =>
+              pickerEntryFor(
+                target.key,
+                withCurrentPreference(choice),
+                recipesByRef.get(recipeRefKey(choice.ref)),
+                direction,
+              ),
+            ),
+          ],
+          fluidTransferEntries: fluidTransferChoices.map(choice =>
             pickerEntryFor(
               target.key,
               withCurrentPreference(choice),
@@ -1826,31 +1122,23 @@ export function GraphScreen({
               direction,
             ),
           ),
-        ],
-        fluidTransferEntries: fluidTransferChoices.map(choice =>
-          pickerEntryFor(
-            target.key,
-            withCurrentPreference(choice),
-            recipesByRef.get(recipeRefKey(choice.ref)),
-            direction,
-          ),
-        ),
-        showFluidTransfers: false,
-        identifiedFluidTransferCount,
-        remainingRecipeChoices,
-        recipeGroupProgress,
-        target,
-        byproductCoverage,
-        rememberSource: direction === 'inputs',
-        productionPlan:
-          target.id === 'root' && direction === 'inputs'
-            ? target.productionPlan ?? {
-                amount: Math.max(1, target.amount ?? 1),
-                windowSeconds: 1,
-              }
-            : undefined,
-        collapsedGroupKeys: loadCollapsedRecipeCategories(),
-      });
+          showFluidTransfers: false,
+          identifiedFluidTransferCount,
+          remainingRecipeChoices,
+          recipeGroupProgress,
+          target,
+          byproductCoverage,
+          rememberSource: direction === 'inputs',
+          everywhere,
+          productionPlan:
+            target.id === 'root' && direction === 'inputs'
+              ? target.productionPlan ?? {
+                  amount: Math.max(1, target.amount ?? 1),
+                  windowSeconds: 1,
+                }
+              : undefined,
+          collapsedGroupKeys: loadCollapsedRecipeCategories(),
+        });
       } finally {
         setPickerLookup(current =>
           current?.requestId === requestId ? null : current,
@@ -2004,22 +1292,23 @@ export function GraphScreen({
     [data.categories],
   );
 
+  const reportPickerFailure = useCallback((error: unknown) => {
+    console.error('The recipe-source picker could not be opened.', error);
+    setMessage(
+      error instanceof RecipeLoadTimeoutError
+        ? `${error.message} Tap the item to try again.`
+        : 'Recipes for that item could not be loaded.',
+    );
+  }, []);
   const openPickerWithErrorHandling = useCallback(
     (
       node: ItemTreeNode,
       byproductCoverage?: NodeByproductCoverage,
       direction: GraphDirection = graphDirection,
     ) => {
-      void openPicker(node, byproductCoverage, direction).catch(error => {
-        console.error('The recipe-source picker could not be opened.', error);
-        setExportMessage(
-          error instanceof RecipeLoadTimeoutError
-            ? `${error.message} Tap the item to try again.`
-            : 'Recipes for that item could not be loaded.',
-        );
-      });
+      void openPicker(node, byproductCoverage, direction).catch(reportPickerFailure);
     },
-    [graphDirection, openPicker],
+    [graphDirection, openPicker, reportPickerFailure],
   );
 
   /**
@@ -2064,34 +1353,31 @@ export function GraphScreen({
 
   const updateRootRequestedAmount = useCallback(
     (requestedAmount: number) => {
-      const currentRoot = rootRef.current;
-      if (!currentRoot || !Number.isFinite(requestedAmount)) return;
+      if (!Number.isFinite(requestedAmount)) return;
       const amount = Math.min(1_000_000_000_000, Math.max(1, Math.floor(requestedAmount)));
-      currentRoot.productionPlan = {
-        ...currentRoot.productionPlan,
+      root.productionPlan = {
+        ...root.productionPlan,
         amount,
         // Legacy saved graphs require this field. Parallel suggestions now target one cycle.
-        windowSeconds: currentRoot.productionPlan?.windowSeconds ?? 1,
+        windowSeconds: root.productionPlan?.windowSeconds ?? 1,
       };
       bump();
     },
-    [bump],
+    [bump, root],
   );
 
   const openRootPicker = useCallback(
     (direction: GraphDirection) => {
-      const currentRoot = rootRef.current;
-      if (!currentRoot) return;
       setShowRootActions(false);
-      openPickerWithErrorHandling(currentRoot, undefined, direction);
+      openPickerWithErrorHandling(root, undefined, direction);
     },
-    [openPickerWithErrorHandling],
+    [openPickerWithErrorHandling, root],
   );
 
   const applyOnlyChoice = useCallback(
-    async (node: ItemTreeNode, choice: SourceChoice, expansionBudget?: ExpansionBudget) => {
+    async (node: ItemTreeNode, choice: SourceChoice, budget: ExpansionBudget) => {
       if (graphDirection === 'outputs') {
-        applyChoice(node, choice, {expansionBudget});
+        applyChoice(node, choice, {budget});
         return;
       }
       if (choice.t === 'recipe') {
@@ -2110,7 +1396,7 @@ export function GraphScreen({
         }
       }
       setPreferredSource(node.key, choice);
-      applyPreferredSourceAcrossTree(node, choice, expansionBudget);
+      applyPreferredSourceAcrossTree(node, choice, budget);
     },
     [
       applyChoice,
@@ -2133,6 +1419,14 @@ export function GraphScreen({
     [],
   );
 
+  // An edit may take away the branch where a recipe was open for several places. The first of
+  // those that are left takes it over.
+  reopenOrphanedRecipesRef.current = () => {
+    for (const {node, expansion} of orphanedRecipeExpansions(root, graphDirection)) {
+      void applyRecipeChoice(node, expansion, {budget: budgetFor(node)});
+    }
+  };
+
   const applyOnlyChoiceWithErrorHandling = useCallback(
     (node: ItemTreeNode, choice: SourceChoice) => {
       void applyOnlyChoice(node, choice, budgetFor(node)).catch(error => {
@@ -2142,17 +1436,10 @@ export function GraphScreen({
     [applyOnlyChoice, budgetFor],
   );
 
-  const releaseByproductFulfillmentsFromSubtree = useCallback(
-    (removedNode: ItemTreeNode) => {
-      releaseByproductFulfillments(rootRef.current, removedNode);
-    },
-    [],
-  );
-
   const transferDeferredRecipeExpansion = useCallback(
     async (node: ItemTreeNode, expansion: DeferredRecipeExpansion) => {
       const owner = findRecipeExpansionOwner(
-        rootRef.current,
+        root,
         node.key,
         graphDirection,
         expansion,
@@ -2165,9 +1452,7 @@ export function GraphScreen({
           recipeRef: expansion.ref,
         });
         node.deferredRecipeExpansion = undefined;
-        await applyRecipeChoice(node, {t: 'recipe', ...expansion}, {
-          expansionBudget: budgetFor(node),
-        });
+        await applyRecipeChoice(node, expansion, {budget: budgetFor(node)});
         return;
       }
       const ownerExpansion = recipeExpansionFromSource(owner.source ?? owner.collapsedSource);
@@ -2179,7 +1464,7 @@ export function GraphScreen({
         return;
       }
 
-      releaseByproductFulfillmentsFromSubtree(owner);
+      releaseByproductFulfillments(root, owner);
       owner.source = undefined;
       owner.collapsedSource = undefined;
       owner.deferredRecipeExpansion = ownerExpansion;
@@ -2187,9 +1472,7 @@ export function GraphScreen({
       // Moving the visible occurrence of a recipe must not behave like Fit.
       bump();
 
-      const expanded = await applyRecipeChoice(node, {t: 'recipe', ...expansion}, {
-        expansionBudget: budgetFor(node),
-      });
+      const expanded = await applyRecipeChoice(node, expansion, {budget: budgetFor(node)});
       if (expanded && node.source) return;
 
       console.error('Recipe expansion ownership transfer failed; restoring the previous owner.', {
@@ -2199,8 +1482,8 @@ export function GraphScreen({
       });
       node.deferredRecipeExpansion = expansion;
       owner.deferredRecipeExpansion = undefined;
-      const restored = await applyRecipeChoice(owner, {t: 'recipe', ...ownerExpansion}, {
-        expansionBudget: budgetFor(owner),
+      const restored = await applyRecipeChoice(owner, ownerExpansion, {
+        budget: budgetFor(owner),
       });
       if (!restored || !owner.source) {
         console.error('The previous recipe expansion owner could not be restored.', {
@@ -2214,7 +1497,6 @@ export function GraphScreen({
       budgetFor,
       bump,
       graphDirection,
-      releaseByproductFulfillmentsFromSubtree,
     ],
   );
 
@@ -2225,7 +1507,7 @@ export function GraphScreen({
    */
   const anchorNodeRef = useRef<{id: string; screenX: number; screenY: number} | null>(null);
   const pinNodePosition = useCallback((node: ItemTreeNode) => {
-    const laid = graphRef.current?.nodes.find(candidate => candidate.item.id === node.id);
+    const laid = graphRef.current.nodes.find(candidate => candidate.item.id === node.id);
     if (!laid) {
       anchorNodeRef.current = null;
       return;
@@ -2237,6 +1519,26 @@ export function GraphScreen({
       screenY: y + (laid.y + laid.h / 2) * scale,
     };
   }, []);
+
+  /** Opens a folded branch again, and says whether it could. */
+  const unfold = useCallback(
+    (node: ItemTreeNode): boolean => {
+      const folded = node.collapsedSource;
+      if (!folded) return false;
+      node.collapsedSource = undefined;
+      const expansion = recipeExpansionFromSource(folded);
+      // Unique mode may have handed this recipe to another occurrence while it was folded, and
+      // restoring it here would leave the same recipe expanded twice.
+      const takenOver =
+        expandRecipesOnceRef.current &&
+        expansion !== null &&
+        findRecipeExpansionOwner(root, node.key, graphDirection, expansion, node) !== null;
+      if (takenOver) return false;
+      node.source = folded;
+      return true;
+    },
+    [graphDirection, root],
+  );
 
   const onItemTap = useCallback(
     (node: ItemTreeNode) => {
@@ -2254,33 +1556,14 @@ export function GraphScreen({
         bump();
         return;
       }
-      if (node.collapsedSource) {
-        const restored = node.collapsedSource;
-        const expansion = recipeExpansionFromSource(restored);
-        // Unique mode may have handed this recipe to another occurrence while it was folded, and
-        // restoring it here would leave the same recipe expanded twice.
-        const takenOver =
-          expandRecipesOnceRef.current &&
-          expansion !== null &&
-          findRecipeExpansionOwner(
-            rootRef.current,
-            node.key,
-            graphDirection,
-            expansion,
-            node,
-          ) !== null;
-        if (!takenOver) {
-          node.collapsedSource = undefined;
-          node.source = restored;
-          bump();
-          return;
-        }
-        node.collapsedSource = undefined;
+      if (unfold(node)) {
+        bump();
+        return;
       }
       const choices = choicesFor(node.key, graphDirection, node.alternatives);
       if (choices.length === 0) {
-        const itemName = data.itemsByKey.get(node.key)?.n ?? node.key;
-        setExportMessage(
+        const itemName = itemNameFor(node.key);
+        setMessage(
           graphDirection === 'outputs'
             ? `Nothing in this pack uses ${itemName}.`
             : `${itemName} has no recipe in this pack; it has to be gathered.`,
@@ -2289,7 +1572,7 @@ export function GraphScreen({
       }
       const preferred = preferredSourceFor(node.key, node.alternatives);
       if (preferred) {
-        applyChoice(node, preferred, {expansionBudget: budgetFor(node)});
+        applyChoice(node, preferred, {budget: budgetFor(node)});
       } else if (choices.length === 1) {
         applyOnlyChoiceWithErrorHandling(node, choices[0]);
       } else {
@@ -2300,15 +1583,15 @@ export function GraphScreen({
       bump,
       applyChoice,
       budgetFor,
-      data.itemsByKey,
+      itemNameFor,
       pinNodePosition,
       openPickerWithErrorHandling,
       choicesFor,
       preferredSourceFor,
       applyOnlyChoiceWithErrorHandling,
-      releaseByproductFulfillmentsFromSubtree,
       transferDeferredRecipeExpansion,
       graphDirection,
+      unfold,
     ],
   );
 
@@ -2335,56 +1618,48 @@ export function GraphScreen({
    * preference, not part of this workspace.
    */
   const clearAllExpansions = useCallback(() => {
-    const currentRoot = rootRef.current;
-    if (currentRoot) {
-      if (currentRoot.source) releaseByproductFulfillmentsFromSubtree(currentRoot);
-      currentRoot.source = undefined;
-      currentRoot.deferredRecipeExpansion = undefined;
-      if (preferredSourcesRef.current[currentRoot.key]) {
-        // Local-only removal: forgetting the root here is part of clearing this tree, not the user
-        // un-favoriting the recipe everywhere (that's unsetNodeRecipe, which also syncs it).
-        const next = {...preferredSourcesRef.current};
-        delete next[currentRoot.key];
-        preferredSourcesRef.current = next;
-        persistPreferredSources(data.descriptor, next);
-        setPreferredSources(next);
-      }
-    }
-    clearGraphTreeRecipe(treeId);
-    if (openTreeCount === 1) clearGraphSession(data.descriptor, buildId);
-    // Suppresses the persist effect, which would otherwise write this tree straight back out on
-    // the render that follows.
-    restoringGraphSessionRef.current = true;
-    onClose?.();
-  }, [
-    clearGraphTreeRecipe,
-    data.descriptor,
-    onClose,
-    openTreeCount,
-    releaseByproductFulfillmentsFromSubtree,
-    treeId,
-  ]);
-
-  const unsetNodeRecipe = useCallback(
-    (node: ItemTreeNode) => {
+    if (preferredSourcesRef.current[graphRootKey]) {
+      // Local-only removal: forgetting the root here is part of clearing this tree, not the user
+      // un-favoriting the recipe everywhere (that's unsetNodeRecipe, which also syncs it).
       const next = {...preferredSourcesRef.current};
-      for (const key of new Set([node.key, ...(node.alternatives ?? [])])) delete next[key];
+      delete next[graphRootKey];
       preferredSourcesRef.current = next;
       persistPreferredSources(data.descriptor, next);
       setPreferredSources(next);
-      for (const key of new Set([node.key, ...(node.alternatives ?? [])])) {
+    }
+    if (openTreeCount === 1) clearGraphSession(data.descriptor, buildId);
+    onClose();
+  }, [buildId, data.descriptor, graphRootKey, onClose, openTreeCount]);
+
+  /** Takes the recipe away from these places, and forgets it for the items they ask for. */
+  const unsetRecipes = useCallback(
+    (nodes: readonly ItemTreeNode[]) => {
+      const next = {...preferredSourcesRef.current};
+      const keys = new Set(nodes.flatMap(node => [node.key, ...(node.alternatives ?? [])]));
+      for (const key of keys) delete next[key];
+      preferredSourcesRef.current = next;
+      persistPreferredSources(data.descriptor, next);
+      setPreferredSources(next);
+      for (const key of keys) {
         void updateCommunityRecipeFavorite(data.descriptor, key, null).catch(error => {
           console.error('The cleared recipe favorite could not be synchronized.', {key, error});
         });
       }
-      if (node.source) releaseByproductFulfillmentsFromSubtree(node);
-      node.source = undefined;
-      node.collapsedSource = undefined;
-      node.deferredRecipeExpansion = undefined;
+      for (const node of nodes) {
+        releaseByproductFulfillments(root, node);
+        node.source = undefined;
+        node.collapsedSource = undefined;
+        node.deferredRecipeExpansion = undefined;
+      }
+      reopenOrphanedRecipesRef.current();
       bump();
       setNodeMenu(null);
     },
-    [bump, data.descriptor, releaseByproductFulfillmentsFromSubtree],
+    [bump, data.descriptor, root],
+  );
+  const unsetNodeRecipe = useCallback(
+    (node: ItemTreeNode) => unsetRecipes([node]),
+    [unsetRecipes],
   );
 
   const selectNodeAlternative = useCallback(
@@ -2397,11 +1672,16 @@ export function GraphScreen({
         });
         return;
       }
-      if (node.source) releaseByproductFulfillmentsFromSubtree(node);
+      if (selectedKey === node.key) {
+        // Already so: starting the branch over would only throw its recipes away.
+        setNodeMenu(null);
+        return;
+      }
+      releaseByproductFulfillments(root, node);
       node.source = undefined;
       node.collapsedSource = undefined;
       node.deferredRecipeExpansion = undefined;
-      const parent = parentRecipeSource(rootRef.current, node);
+      const parent = parentRecipeSource(root, node);
       const selectionKey = node.selectionKey ?? node.alternatives[0];
       if (parent?.kind === 'recipe' && parent.direction !== 'outputs' && parent.recipe) {
         const selections = {
@@ -2420,141 +1700,71 @@ export function GraphScreen({
       node.retentionMode = override === undefined ? spec?.retentionMode : override ? 'reusable' : undefined;
       node.retentionUses = override === undefined ? spec?.retentionUses : undefined;
       node.cyclic = node.ancestors.includes(selectedKey);
+      reopenOrphanedRecipesRef.current();
       bump();
       setNodeMenu(null);
     },
-    [bump, releaseByproductFulfillmentsFromSubtree],
+    [bump, root],
   );
 
-  useEffect(() => setNodeMenu(null), [graphRequestId, tab]);
+  useEffect(() => setNodeMenu(null), [tab]);
+
+  const treeOpeningPack = useMemo<TreeOpeningPack>(
+    () => ({
+      categories: data.categories,
+      loadRecipe: data.getRecipe,
+      choicesFor: key => choicesFor(key, graphDirection),
+    }),
+    [choicesFor, data.categories, data.getRecipe, graphDirection],
+  );
+
+  const showOpenedTree = useCallback(
+    (prepared: PreparedTree) => {
+      const built = prepared.build(root, recipeTreeContext());
+      if (built.lostBranches.length > 0) {
+        console.warn('A recipe tree was opened without the steps this pack no longer has.', built);
+        setIncomplete(built);
+      }
+      setOpening(null);
+      needsFitRef.current = true;
+      bump();
+    },
+    [bump, recipeTreeContext, root],
+  );
 
   useEffect(() => {
-    if (graphSessionRestoreAttemptedRef.current) return;
-    graphSessionRestoreAttemptedRef.current = true;
-    if (recipeImportJob) return;
-    const session = loadGraphSession(data.descriptor);
-    if (!session) return;
-    if (session.buildId && session.buildId !== buildId) return;
-    if (graphRecipeRef) return;
-    // A resumed launch already knows which tab the user left off on; only a launch without that
-    // memory should be pulled onto the graph just because a saved tree exists.
-    const focusRestoredGraph = () => {
-      if (!restoredLastTab) setTab('graph');
-    };
-    if (graphRootKey) {
-      if (session.rootKey !== graphRootKey || session.direction !== graphDirection) return;
-      pendingGraphSessionRef.current = session;
-      restoringGraphSessionRef.current = true;
-      focusRestoredGraph();
+    if (opening) {
+      if (opening.kind === 'shared') onTreeTaken();
       return;
     }
-    pendingGraphSessionRef.current = session;
-    restoringGraphSessionRef.current = true;
-    focusRestoredGraph();
-    restoreGraph(session.rootKey, session.direction);
-  }, [
-    data.descriptor,
-    graphDirection,
-    graphRecipeRef,
-    graphRootKey,
-    recipeImportJob,
-    restoreGraph,
-    restoredLastTab,
-    setTab,
-  ]);
-
-  // (Re)build and refit for every request. The request id is intentionally
-  // included so selecting the same item again still resets an off-screen or
-  // previously expanded chart.
-  useEffect(() => {
-    if (!graphRootKey) return;
-    const requestKey = JSON.stringify([graphRootKey, graphRequestId, graphRecipeRef, graphDirection]);
-    if (builtRequestRef.current === requestKey) return;
-    builtRequestRef.current = requestKey;
-    const newRoot = {...makeRoot(graphRootKey), buildId};
-    rootRef.current = newRoot;
-    setRoot(newRoot);
-    needsFitRef.current = true;
-    const pendingGraphSession = pendingGraphSessionRef.current;
-    if (pendingGraphSession) {
-      pendingGraphSessionRef.current = null;
-      if (
-        pendingGraphSession.rootKey !== graphRootKey ||
-        pendingGraphSession.direction !== graphDirection
-      ) {
-        console.error('The saved graph did not match the requested restoration root.', {
-          savedRootKey: pendingGraphSession.rootKey,
-          graphRootKey,
-          savedDirection: pendingGraphSession.direction,
-          graphDirection,
-        });
-        restoringGraphSessionRef.current = false;
-        clearGraphSession(data.descriptor, buildId);
-      } else {
-        void restoreExpandedGraph(newRoot, pendingGraphSession);
-        return;
-      }
-    }
-    const pendingRootChoice = pendingRootChoiceRef.current;
-    if (pendingRootChoice) {
-      pendingRootChoiceRef.current = null;
-      if (
-        pendingRootChoice.key !== graphRootKey ||
-        pendingRootChoice.direction !== graphDirection
-      ) {
-        console.error('A pending root recipe selection did not match the rebuilt graph.', {
-          pendingItemKey: pendingRootChoice.key,
-          graphRootKey,
-          pendingDirection: pendingRootChoice.direction,
-          graphDirection,
-        });
-      } else {
-        applyChoice(newRoot, pendingRootChoice.choice, {expansionBudget: budgetFor(newRoot)});
-        return;
-      }
-    }
+    const budget = budgetFor(root);
     if (graphRecipeRef) {
-      const requestedChoice: SourceChoice = {
-        t: 'recipe',
-        ref: graphRecipeRef,
-        allowFluidTransfer: true,
-      };
-      if (graphDirection === 'inputs') {
-        setPreferredSource(graphRootKey, requestedChoice);
-      }
-      applyChoice(newRoot, requestedChoice, {expansionBudget: budgetFor(newRoot)});
+      const requested: SourceChoice = {t: 'recipe', ref: graphRecipeRef, allowFluidTransfer: true};
+      if (graphDirection === 'inputs') setPreferredSource(graphRootKey, requested);
+      applyChoice(root, requested, {budget});
       return;
     }
-    // An imported tree owns this fresh root. Its selections are resolved and
-    // rendered incrementally by the import effect below.
-    if (recipeImportJob) return;
-    const choices = choicesFor(graphRootKey);
     const preferred = preferredSourceFor(graphRootKey);
     if (preferred) {
-      applyChoice(newRoot, preferred, {expansionBudget: budgetFor(newRoot)});
-    } else if (choices.length === 1) {
-      const onlyChoice = choices[0];
-      applyOnlyChoiceWithErrorHandling(newRoot, onlyChoice);
+      applyChoice(root, preferred, {budget});
+      return;
     }
-  }, [
-    graphRootKey,
-    graphRequestId,
-    graphRecipeRef,
-    graphDirection,
-    recipeImportJob,
-    applyChoice,
-    choicesFor,
-    preferredSourceFor,
-    data.descriptor,
-    restoreExpandedGraph,
-    setPreferredSource,
-    applyOnlyChoiceWithErrorHandling,
-  ]);
+    const choices = choicesFor(graphRootKey);
+    if (choices.length === 1) applyOnlyChoiceWithErrorHandling(root, choices[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a screen starts its tree once.
+  }, []);
 
   useEffect(() => {
-    if (!isActive || !root || restoringGraphSessionRef.current) return;
-    persistGraphSession(data.descriptor, root, graphDirection);
-  }, [data.descriptor, graphDirection, isActive, root, version]);
+    // Saving a tree that is still opening would replace it with its bare start.
+    if (!isActive || opening) return;
+    const saved = persistGraphSession(data.descriptor, root, graphDirection);
+    if (!saved && !warnedUnsavedRef.current) {
+      setMessage(
+        'This tree is too large to save. It stays open, but reopening the app brings back its last saved version.',
+      );
+    }
+    warnedUnsavedRef.current = !saved;
+  }, [data.descriptor, graphDirection, isActive, opening, root, version]);
 
   // Recomputed against `version` so a focus survives the branch under it being expanded, and
   // resolves to null the moment its node stops existing rather than blanking the canvas.
@@ -2567,8 +1777,8 @@ export function GraphScreen({
   const focusLabel = useMemo(() => {
     const focusedKey = focus?.pathKeys[focus.pathKeys.length - 1];
     if (!focusedKey) return null;
-    return data.itemsByKey.get(focusedKey)?.n ?? focusedKey;
-  }, [data.itemsByKey, focus]);
+    return itemNameFor(focusedKey);
+  }, [focus, itemNameFor]);
   const focusBranch = useCallback((node: ItemTreeNode) => {
     setFocusNodeId(current => (current === node.id ? null : node.id));
     setNodeMenu(null);
@@ -2578,45 +1788,48 @@ export function GraphScreen({
     setFocusNodeId(null);
     needsFitRef.current = true;
   }, []);
-  // A rebuilt tree issues new node ids, so a focus from the previous one can never match.
-  useEffect(() => setFocusNodeId(null), [graphRequestId]);
 
-  const graphLayout = useMemo(() => {
-    if (!root) return {graph: null, fallback: null as string | null};
-    if (!radialLayout) {
-      return {
-        graph: layoutTree(root, compactMode, true, showRootActions, focusVisibleNodeIds),
-        fallback: null as string | null,
-      };
-    }
-    try {
-      return {
-        graph: layoutRadialTree(
-          root,
-          compactMode,
-          graphDirection === 'outputs'
-            ? item => usagesFor(item.key).length === 0
-            : undefined,
-          true,
-          showRootActions,
-          focusVisibleNodeIds,
-        ),
-        fallback: null as string | null,
-      };
-    } catch (error) {
-      console.error(
-        'Radial layout could not place this tree; the standard large-tree layout is being used.',
-        error,
-      );
-      return {
-        graph: layoutTree(root, compactMode, true, showRootActions, focusVisibleNodeIds),
-        fallback: 'This tree is too complex for Radial placement, so the standard layout is shown.',
-      };
-    }
-  },
+  // Under the map the tree can wait: laying out a large one for every recipe set there would make
+  // the map stutter.
+  const laidOutVersionRef = useRef(version);
+  if (!showMap) laidOutVersionRef.current = version;
+  const laidOutVersion = laidOutVersionRef.current;
+  const graphLayout = useMemo(
+    () => {
+      if (!radialLayout) {
+        return {
+          graph: layoutTree(root, compactMode, true, showRootActions, focusVisibleNodeIds),
+          fallback: null as string | null,
+        };
+      }
+      try {
+        return {
+          graph: layoutRadialTree(
+            root,
+            compactMode,
+            graphDirection === 'outputs'
+              ? item => usagesFor(item.key).length === 0
+              : undefined,
+            true,
+            showRootActions,
+            focusVisibleNodeIds,
+          ),
+          fallback: null as string | null,
+        };
+      } catch (error) {
+        console.error(
+          'Radial layout could not place this tree; the standard large-tree layout is being used.',
+          error,
+        );
+        return {
+          graph: layoutTree(root, compactMode, true, showRootActions, focusVisibleNodeIds),
+          fallback: 'This tree is too complex for Radial placement, so the standard layout is shown.',
+        };
+      }
+    },
     [
       root,
-      version,
+      laidOutVersion,
       compactMode,
       radialLayout,
       focusVisibleNodeIds,
@@ -2628,9 +1841,12 @@ export function GraphScreen({
   const graph = graphLayout.graph;
   const graphRef = useRef(graph);
   graphRef.current = graph;
+  nodeCountRef.current = graph.nodes.length;
   const openNodeMenu = useCallback(
     (node: ItemTreeNode, pointer?: NodeActionPointer) => {
-      const laidNode = graphRef.current?.nodes.find(candidate => candidate.item.id === node.id);
+      const laidNode = showMap
+        ? undefined
+        : graphRef.current.nodes.find(candidate => candidate.item.id === node.id);
       const currentTransform = transformRef.current;
       let anchor: NodeContextAnchor = laidNode
         ? {
@@ -2642,15 +1858,17 @@ export function GraphScreen({
             y: viewportRef.current.h / 2,
           };
 
-      if (Platform.OS === 'web' && pointer) {
+      if (pointer && (showMap || Platform.OS === 'web')) {
         const element = wrapRef.current as unknown as HTMLElement | null;
         const rect = element?.getBoundingClientRect?.();
         const clientX = pointer.clientX ?? pointer.pageX;
         const clientY = pointer.clientY ?? pointer.pageY;
         if (rect && Number.isFinite(clientX) && Number.isFinite(clientY)) {
+          // The app can be shown larger or smaller than it is laid out.
+          const scale = rect.width > 0 ? viewportRef.current.w / rect.width : 1;
           anchor = {
-            x: (clientX as number) - rect.left,
-            y: (clientY as number) - rect.top,
+            x: ((clientX as number) - rect.left) * scale,
+            y: ((clientY as number) - rect.top) * scale,
           };
         }
       }
@@ -2658,7 +1876,7 @@ export function GraphScreen({
       setShowRootActions(false);
       setNodeMenu({node, anchor});
     },
-    [],
+    [showMap],
   );
   const treatNodeAsTool = useCallback(
     (node: ItemTreeNode, isTool: boolean) => {
@@ -2671,7 +1889,7 @@ export function GraphScreen({
       node.retentionUses = undefined;
       setNodeMenu(null);
       bump();
-      const parent = parentRecipeSource(rootRef.current, node);
+      const parent = parentRecipeSource(root, node);
       const ref = parent?.kind === 'recipe' ? parent.ref : undefined;
       if (!parent || parent.direction !== 'inputs' || !ref) return;
       const reusable = isTool;
@@ -2695,22 +1913,13 @@ export function GraphScreen({
         reusable,
       ).catch(error => {
         console.error('The manual recipe retention report could not be recorded.', error);
-        setExportMessage('The tool override was saved locally; its report could not be sent.');
+        setMessage('The tool override was saved locally; its report could not be sent.');
       });
     },
     [bump, data, setCatalyst],
   );
   const treeTotals = useMemo(() => {
-    if (!root || graphDirection === 'outputs') {
-      return {
-        inputs: [],
-        prerequisites: [],
-        byproductCredits: [],
-        byproducts: [],
-        requiredByNode: new Map(),
-        byproductCoverageByNode: new Map(),
-      } as TreeCalculation;
-    }
+    if (graphDirection === 'outputs') return emptyTreeCalculation();
     // A collapsed branch keeps its subtree, so folding one away is a view change rather than a
     // decision to gather that item directly. It matters most at the root, which is the thing being
     // built rather than an ingredient: counting a collapsed root as an input replaced the entire
@@ -2721,7 +1930,7 @@ export function GraphScreen({
         : undefined,
     });
     const byName = (a: TreeTotal, b: TreeTotal) =>
-      (data.itemsByKey.get(a.key)?.n ?? a.key).localeCompare(data.itemsByKey.get(b.key)?.n ?? b.key);
+      itemNameFor(a.key).localeCompare(itemNameFor(b.key));
     totals.inputs.sort(byName);
     totals.prerequisites.sort(byName);
     totals.byproductCredits.sort(byName);
@@ -2730,28 +1939,24 @@ export function GraphScreen({
   }, [
     root,
     version,
-    data.itemsByKey,
+    itemNameFor,
     graphDirection,
     useByproducts,
     expandRecipesOnce,
   ]);
   const supplyEdges = useMemo(
     () =>
-      graph
-        ? byproductSupplyEdges(
-            graph.nodes,
-            treeTotals.byproductCoverageByNode.values(),
-          )
-        : [],
+      byproductSupplyEdges(graph.nodes, treeTotals.byproductCoverageByNode.values()),
     [graph, treeTotals],
   );
-  const lowDetailGraph =
-    lowDetailEnabled &&
-    !exportingTree &&
-    shouldUseLowDetailGraph(transform.scale, graph?.nodes.length ?? 0);
-  const rasterLowDetailGraph = Platform.OS === 'web' && lowDetailGraph;
+  const isFromAfar =
+    !exportingTree && shouldUseLowDetailGraph(transform.scale, graph.nodes.length);
+  /** One canvas for all of it but the starting item, which stays a real node with its controls. */
+  const showOverview = Platform.OS === 'web' && isFromAfar && !showMap;
+  const lowDetailGraph = Platform.OS !== 'web' && lowDetailEnabled && isFromAfar;
   const renderedGraph = useMemo(() => {
-    if (!graph) return null;
+    // The map covers all of it, and a large tree is thousands of elements to keep up to date.
+    if (showMap) return {nodes: [], edges: [], supplyEdges: [], culled: true};
     if (exportingTree) {
       return {
         nodes: graph.nodes,
@@ -2760,29 +1965,31 @@ export function GraphScreen({
         culled: false,
       };
     }
+    if (showOverview) {
+      const nodes = graph.nodes.filter(({item}) => item.id === 'root');
+      return {nodes, edges: [], supplyEdges: [], culled: true};
+    }
     const visible = visibleGraphElements(
       graph,
       cullingTransform,
       viewportSize,
-      rasterLowDetailGraph ? 0 : GRAPH_VIEWPORT_OVERSCAN,
+      // Must match the margin `shouldRecomputeCulling` counts on, or a pan runs off the drawn part.
+      GRAPH_VIEWPORT_OVERSCAN,
       // Kept at every tier: the lines are what make this read as a tree rather than as loose
       // chips, and they are the cheapest thing on the canvas -- a plain rect each.
       true,
     );
     const visibleSupplyEdges = lowDetailGraph
       ? []
-      : (visibleGraphElements(
-          {...graph, edges: supplyEdges},
-          transform,
-          viewportSize,
-        ).edges as ByproductSupplyEdge[]);
+      : visibleEdges(supplyEdges, cullingTransform, viewportSize);
     return {...visible, supplyEdges: visibleSupplyEdges};
   }, [
     cullingTransform,
     exportingTree,
     graph,
     lowDetailGraph,
-    rasterLowDetailGraph,
+    showMap,
+    showOverview,
     supplyEdges,
     viewportSize,
   ]);
@@ -2805,19 +2012,10 @@ export function GraphScreen({
     [preferredSources],
   );
 
-  const handleLowDetailNodeTap = useCallback(
-    (node: ItemTreeNode) => onItemTap(node),
-    [onItemTap],
-  );
-  const handleLowDetailNodeActions = useCallback(
-    (node: ItemTreeNode, pointer?: NodeActionPointer) => openNodeMenu(node, pointer),
-    [openNodeMenu],
-  );
-
   const [focusedSourceId, setFocusedSourceId] = useState<string | null>(null);
   const focusByproductProducer = useCallback(
     (sourceId: string) => {
-      const laidSource = graphRef.current?.nodes.find(node => node.id === sourceId);
+      const laidSource = graphRef.current.nodes.find(node => node.id === sourceId);
       const viewport = viewportRef.current;
       if (!laidSource || viewport.w <= 0 || viewport.h <= 0) {
         console.error('The byproduct-producing recipe could not be located in the current graph.', {
@@ -2891,6 +2089,59 @@ export function GraphScreen({
     },
     [handleCollapsedIngredientTap, onItemTap],
   );
+  /** What the overview has to know about a node to draw it as it looks close up. */
+  const overviewStateOf = useCallback(
+    ({item, kind, source}: LaidNode): NodeState => {
+      const isOpen = kind === 'source';
+      const deferred = !!item.deferredRecipeExpansion;
+      const canOpen =
+        !isRecursiveItemNode(item) &&
+        (deferred || choicesFor(item.key, graphDirection, item.alternatives).length > 0);
+      return {
+        terminal: isOpen ? source?.inputs.length === 0 : !canOpen,
+        byproductCoverage: treeTotals.byproductCoverageByNode.get(item.id),
+        focused: isOpen && source?.id === focusedSourceId,
+        collapsedBranch: isCollapsedBranch(item),
+        deferredDuplicate: deferred,
+      };
+    },
+    [choicesFor, focusedSourceId, graphDirection, isCollapsedBranch, treeTotals],
+  );
+  const overviewTitleOf = useCallback(
+    ({item}: LaidNode, name: string) =>
+      `${name} ${formatIngredientQuantity(item.key, displayedAmountFor(item))}`,
+    [displayedAmountFor],
+  );
+  const handleOverviewTap = useCallback(
+    (laid: LaidNode, onHeader: boolean) => {
+      const {item} = laid;
+      if (compactMode || laid.radial) {
+        const {terminal, byproductCoverage} = overviewStateOf(laid);
+        if (laid.kind === 'item' && terminal && !byproductCoverage) return;
+        if (!item.loading) handleCompactNodeTap(item, laid.radial === true);
+      } else if (laid.kind === 'item') handleItemNodeTap(item);
+      else if (onHeader || lowDetailEnabled) onItemTap(item);
+      else {
+        // A recipe too small to read: have a closer look at it.
+        const middle = {x: laid.x + laid.w / 2, y: laid.y + laid.h / 2};
+        const closer = {...transformRef.current, scale: RECIPE_READING_SCALE};
+        applyTransform(transformCenteredOn(middle, closer, viewportRef.current));
+      }
+    },
+    [
+      applyTransform,
+      compactMode,
+      handleCompactNodeTap,
+      handleItemNodeTap,
+      lowDetailEnabled,
+      onItemTap,
+      overviewStateOf,
+    ],
+  );
+  const handleOverviewActions = useCallback(
+    (laid: LaidNode, pointer: NodeActionPointer) => openNodeMenu(laid.item, pointer),
+    [openNodeMenu],
+  );
   const handleNodeInfo = useCallback(
     (node: ItemTreeNode) => openItem(node.key),
     [openItem],
@@ -2902,7 +2153,7 @@ export function GraphScreen({
 
   const handleTreeTotalIngredientTap = useCallback(
     (total: TreeTotal, kind: TreeTotalTargetKind) => {
-      const node = findTreeTotalTarget(rootRef.current, total, kind);
+      const node = findTreeTotalTarget(root, total, kind);
       if (!node) {
         console.error('A tree-total ingredient could not be resolved to a graph node.', {
           itemKey: total.key,
@@ -2928,37 +2179,27 @@ export function GraphScreen({
     ],
   );
 
-  const rootExportName = useMemo(
-    () => {
-      const rootKey = root?.key ?? 'recipe-tree';
-      return safeExportFilename(data.itemsByKey.get(rootKey)?.n ?? rootKey);
-    },
-    [data.itemsByKey, root?.key],
-  );
+  const rootName = itemNameFor(graphRootKey);
+  const rootExportName = safeExportFilename(rootName);
 
   const portableTreeJson = useCallback(async () => {
-    const currentRoot = rootRef.current;
-    if (!currentRoot) throw new Error('There is no recipe tree to share.');
-    const session = serializeGraphSession(currentRoot, graphDirection);
-    const recipeRefs = session.selections
-      .filter(selection => selection.source.kind === 'recipe')
-      .map(selection => selection.source.kind === 'recipe' ? selection.source.ref : null)
-      .filter((ref): ref is RecipeRef => ref !== null);
-    const uniqueRefs = [...new Map(recipeRefs.map(ref => [ref.join(':'), ref])).values()];
-    const recipes = await data.getRecipes(uniqueRefs);
-    const recipeKeys = new Map<string, string>();
-    uniqueRefs.forEach((ref, index) => {
-      const category = data.categories[ref[0]];
-      const recipe = recipes[index];
-      if (!category || !recipe?.id) return;
-      recipeKeys.set(ref.join(':'), `${category.id}|${recipe.id}`);
-    });
-    return JSON.stringify(
-      buildPortableTree(session, data.descriptor, recipeKeys),
-      null,
-      2,
+    const session = serializeGraphSession(root, graphDirection);
+    const refs = new Map(
+      session.selections.flatMap(({source}) =>
+        source.kind === 'recipe' ? [[recipeRefKey(source.ref), source.ref] as const] : [],
+      ),
     );
-  }, [data, graphDirection]);
+    const recipes = await data.getRecipes([...refs.values()]);
+    const recipeKeys = new Map<string, string>();
+    [...refs].forEach(([key, [categoryIndex]], index) => {
+      const category = data.categories[categoryIndex];
+      const recipe = recipes[index];
+      if (category && recipe?.id) recipeKeys.set(key, `${category.id}|${recipe.id}`);
+    });
+    // Not indented: a tree path is a list of numbers, and giving each its own line doubled the size
+    // of the file, enough to push a large tree past the limit for opening it again.
+    return JSON.stringify(buildPortableTree(session, data.descriptor, recipeKeys));
+  }, [data, graphDirection, root]);
 
   // Account sync. Declared after `portableTreeJson` because that serializer is what gets synced.
   const {enabled: treeSyncEnabled, noteLocalTree, flushLocalTree} = useTreeSync();
@@ -2968,15 +2209,23 @@ export function GraphScreen({
   // resolves after a saved tree has already been restored.
   const treeLoadedSinceSyncRef = useRef(true);
   useEffect(() => {
-    if (restoringGraphSessionRef.current) {
+    if (opening) {
       treeLoadedSinceSyncRef.current = true;
       return;
     }
-    if (!treeSyncEnabled || !isActive || !root) return;
+    if (!treeSyncEnabled || !isActive) return;
     const restored = treeLoadedSinceSyncRef.current;
     treeLoadedSinceSyncRef.current = false;
     noteLocalTree(buildId, portableTreeJson, restored);
-  }, [buildId, isActive, noteLocalTree, portableTreeJson, root, treeSyncEnabled, version]);
+  }, [
+    buildId,
+    isActive,
+    noteLocalTree,
+    opening,
+    portableTreeJson,
+    treeSyncEnabled,
+    version,
+  ]);
   useEffect(() => () => flushLocalTree(buildId), [buildId, flushLocalTree]);
 
   const shareCurrentTree = useCallback(async () => {
@@ -2984,267 +2233,13 @@ export function GraphScreen({
     return sharePortableTree(`${rootExportName}-tree.mrtree.json`, json);
   }, [portableTreeJson, rootExportName]);
 
-  const importPortableTree = useCallback(async (raw: string) => {
-    const share = parsePortableTree(raw);
-    assertPortableTreePackMatches(share, data.descriptor);
-    if (!data.itemsByKey.has(share.rootKey)) {
-      throw new Error('The shared starting item is not available in the selected modpack.');
-    }
-    setShowTreeShare(false);
-    await onRecipeImportStart(raw);
-  }, [
-    data.descriptor,
-    data.itemsByKey,
-    onRecipeImportStart,
-    restoreGraph,
-    setTab,
-  ]);
-
-  const restorePortableTreeIncrementally = useCallback(
-    async (raw: string, newRoot: ItemTreeNode) => {
-      const share = parsePortableTree(raw);
-      assertPortableTreePackMatches(share, data.descriptor);
-      if (share.rootKey !== newRoot.key || share.direction !== graphDirection) {
-        throw new Error('The imported crafting tree does not match the active graph root.');
-      }
-      newRoot.productionPlan = share.productionPlan
-        ? {...share.productionPlan}
-        : undefined;
-      const restoredSelections: StoredGraphSelection[] = [];
-      const restoredNodesByPath = new Map<string, ItemTreeNode>();
-      const saveProgress = () => {
-        if (!activeRef.current) return;
-        persistGraphSessionSnapshot(data.descriptor, {
-          version: 2,
-          buildId: newRoot.buildId,
-          rootKey: share.rootKey,
-          direction: share.direction,
-          ...(share.productionPlan ? {productionPlan: {...share.productionPlan}} : {}),
-          selections: [...restoredSelections],
-        });
-      };
-      saveProgress();
-
-      const recipeRefCache = new Map<string, RecipeRef>();
-      const resolveRecipeRef = async (selection: PortableTreeSelection): Promise<RecipeRef> => {
-        if (selection.source.kind !== 'recipe') {
-          throw new Error('Only recipe sources have recipe references.');
-        }
-        const recipeSource = selection.source;
-        const cacheKey = `${selection.itemKey}\n${recipeSource.recipeKey}`;
-        const cached = recipeRefCache.get(cacheKey);
-        if (cached) return [...cached];
-        const candidates = choicesFor(selection.itemKey, share.direction)
-          .filter((choice): choice is RecipeSourceChoice => choice.t === 'recipe');
-        const ordered = recipeSource.ref
-          ? [
-              ...candidates.filter(choice =>
-                choice.ref[0] === recipeSource.ref?.[0] &&
-                choice.ref[1] === recipeSource.ref?.[1],
-              ),
-              ...candidates.filter(choice =>
-                choice.ref[0] !== recipeSource.ref?.[0] ||
-                choice.ref[1] !== recipeSource.ref?.[1],
-              ),
-            ]
-          : candidates;
-        const recipes = await data.getRecipes(ordered.map(choice => choice.ref));
-        for (let index = 0; index < ordered.length; index += 1) {
-          const candidate = ordered[index];
-          const category = data.categories[candidate.ref[0]];
-          const recipe = recipes[index];
-          if (!category || !recipe) continue;
-          if (await portableRecipeMatchesKey(category.id, recipe, recipeSource.recipeKey)) {
-            recipeRefCache.set(cacheKey, candidate.ref);
-            return [...candidate.ref];
-          }
-        }
-        throw new Error(
-          `Recipe ${recipeSource.recipeKey} for ${selection.itemKey} is unavailable in this modpack.`,
-        );
-      };
-
-      const resolution = await resolveConnectedPortableSelections(
-        share.selections,
-        async selection => {
-          let stored: StoredGraphSelection;
-          if (selection.source.kind === 'recipe') {
-            stored = portableSelectionAsStored(
-              selection,
-              await resolveRecipeRef(selection),
-            );
-          } else {
-            stored = portableSelectionAsStored(selection);
-          }
-
-          const node = nodeForStoredSelection(
-            newRoot,
-            stored,
-            restoredNodesByPath,
-          );
-          if (isRecursiveItemNode(node)) {
-            throw new Error(
-              `Imported tree tries to expand recursive item ${JSON.stringify(node.key)}.`,
-            );
-          }
-          if (stored.source.kind === 'recipe') {
-            if (stored.deferred) {
-              node.deferredRecipeExpansion = {
-                ref: [...stored.source.ref],
-                ...(stored.source.allowFluidTransfer
-                  ? {allowFluidTransfer: true as const}
-                  : {}),
-                ...(stored.source.ingredientSelections
-                  ? {ingredientSelections: {...stored.source.ingredientSelections}}
-                  : {}),
-              };
-              bump();
-            } else {
-              const expanded = await expandRecipe(node, stored.source.ref, {
-                allowFluidTransfer: stored.source.allowFluidTransfer === true,
-                ingredientSelections: stored.source.ingredientSelections,
-                expandPreferredChildren: false,
-                recordHistory: false,
-              });
-              if (!expanded) {
-                throw new Error(
-                  `Imported recipe ${stored.source.ref.join(':')} could not be reconstructed.`,
-                );
-              }
-            }
-          } else {
-            const storedSource = stored.source;
-            const sourceChoice = choicesFor(node.key, share.direction).find(choice =>
-              storedSource.kind === 'mob'
-                ? choice.t === 'mob' && choice.mob.id === storedSource.mobId
-                : choice.t === 'block' && choice.blockKey === storedSource.blockKey,
-            );
-            if (!sourceChoice) {
-              throw new Error(
-                `Imported ${storedSource.kind} source for ${JSON.stringify(node.key)} is unavailable.`,
-              );
-            }
-            applyChoice(node, sourceChoice);
-          }
-          const pathKey = stored.path.join('.');
-          restoredNodesByPath.set(pathKey, node);
-          restoredSelections.push(stored);
-          saveProgress();
-          return stored;
-        },
-      );
-      const unavailableSelections = resolution.skipped.filter(
-        skipped => skipped.reason === 'unavailable',
-      );
-      const dependentSelections = resolution.skipped.filter(
-        skipped => skipped.reason === 'dependent',
-      );
-      const duplicateSelections = resolution.skipped.filter(
-        skipped => skipped.reason === 'duplicate',
-      );
-      if (resolution.skipped.length > 0) {
-        console.warn('A shared recipe tree was opened partially.', {
-          restoredSelections: resolution.selections.length,
-          unavailableSelections: unavailableSelections.map(skipped => ({
-            path: skipped.selection.path,
-            itemKey: skipped.selection.itemKey,
-            source: skipped.selection.source,
-            error:
-              skipped.error instanceof Error
-                ? skipped.error.message
-                : String(skipped.error),
-          })),
-          dependentSelectionCount: dependentSelections.length,
-          duplicateSelectionCount: duplicateSelections.length,
-        });
-      }
-      onRecipeImportReportChange?.(
-        resolution.skipped.length === 0
-          ? null
-          : {
-              restoredCount: resolution.selections.length,
-              details: resolution.skipped.map(skipped => {
-                const source = skipped.selection.source;
-                const unavailableMessage =
-                  skipped.error instanceof Error
-                    ? skipped.error.message
-                    : skipped.error === undefined
-                      ? null
-                      : String(skipped.error);
-                return {
-                  path: [...skipped.selection.path],
-                  itemKey: skipped.selection.itemKey,
-                  itemName:
-                    data.itemsByKey.get(skipped.selection.itemKey)?.n ??
-                    skipped.selection.itemKey,
-                  ...(source.kind === 'recipe' ? {recipeKey: source.recipeKey} : {}),
-                  reason: skipped.reason,
-                  message:
-                    unavailableMessage ??
-                    (skipped.reason === 'dependent'
-                      ? 'This selection depends on a parent recipe that could not be restored.'
-                      : 'Another selection already uses this exact tree path.'),
-                };
-              }),
-            },
-      );
-      setShowRecipeImportDetails(false);
-      setExportMessage(
-        resolution.skipped.length === 0
-          ? 'Crafting tree imported.'
-          : `Opened partial tree: ${resolution.selections.length} selections restored; ` +
-              `${unavailableSelections.length} unavailable and ` +
-              `${dependentSelections.length + duplicateSelections.length} disconnected selections skipped.`,
-      );
-      onRecipeImportNoticeChange?.(
-        resolution.skipped.length === 0
-          ? null
-          : `${resolution.selections.length} selections were restored. ` +
-              `${unavailableSelections.length} unavailable and ` +
-              `${dependentSelections.length + duplicateSelections.length} dependent selections were skipped.`,
-      );
-      needsFitRef.current = true;
+  const importTree = useCallback(
+    async (raw: string) => {
+      await onImportTree(raw);
+      setShowTreeShare(false);
     },
-    [
-      applyChoice,
-      bump,
-      choicesFor,
-      data,
-      expandRecipe,
-      graphDirection,
-      onRecipeImportNoticeChange,
-      onRecipeImportReportChange,
-    ],
+    [onImportTree],
   );
-
-  useEffect(() => {
-    if (!recipeImportJob || !root) return;
-    if (recipeImportRestoreAttemptedRef.current === recipeImportJob.id) return;
-    recipeImportRestoreAttemptedRef.current = recipeImportJob.id;
-    restoringGraphSessionRef.current = true;
-    void restorePortableTreeIncrementally(recipeImportJob.raw, root)
-      .catch(error => {
-        console.error('The imported crafting tree could not be reconstructed.', error);
-        const message =
-          error instanceof Error
-            ? error.message
-            : 'The imported crafting tree could not be reconstructed.';
-        setExportMessage(message);
-        onRecipeImportNoticeChange?.(message);
-      })
-      .finally(() => {
-        restoringGraphSessionRef.current = false;
-        bump();
-        onRecipeImportComplete();
-      });
-  }, [
-    bump,
-    onRecipeImportComplete,
-    onRecipeImportNoticeChange,
-    recipeImportJob,
-    restorePortableTreeIncrementally,
-    root,
-  ]);
 
   const closeTreeShare = useCallback(() => {
     setShowTreeShare(false);
@@ -3254,7 +2249,7 @@ export function GraphScreen({
     try {
       const csv = buildTreeTotalsCsv(treeTotals, (key, tag) =>
         displayIngredientName(
-          data.itemsByKey.get(key)?.n ?? key,
+          itemNameFor(key),
           tag,
           data.descriptor.minecraftVersion,
         ),
@@ -3263,36 +2258,33 @@ export function GraphScreen({
         `${rootExportName}-resources.csv`,
         new Blob([csv], {type: 'text/csv;charset=utf-8'}),
       );
-      setExportMessage('Resource list exported.');
+      setMessage('Resource list exported.');
     } catch (error) {
       console.error('Tree resource-list export failed.', error);
-      setExportMessage(error instanceof Error ? error.message : 'Resource-list export failed.');
+      setMessage(error instanceof Error ? error.message : 'Resource-list export failed.');
     }
   }, [
     data.descriptor.minecraftVersion,
-    data.itemsByKey,
+    itemNameFor,
     rootExportName,
     treeTotals,
   ]);
 
   const exportTreeImage = useCallback(async () => {
     if (Platform.OS !== 'web') {
-      const message = 'High-quality tree export is currently available in the web viewer.';
-      console.error(message);
-      setExportMessage(message);
+      setMessage('High-quality tree export is currently available in the web viewer.');
       return;
     }
     const source = anchorRef.current as unknown as HTMLElement | null;
-    const currentGraph = graphRef.current;
-    if (!source || !currentGraph) {
-      const message = 'The tree export surface is not ready.';
-      console.error(message);
-      setExportMessage(message);
+    if (!source) {
+      console.error('The tree could not be exported before it was drawn.');
+      setMessage('The tree is still being drawn. Try again in a moment.');
       return;
     }
+    const currentGraph = graphRef.current;
 
     setExportingTree(true);
-    setExportMessage('Rendering high-quality PNG…');
+    setMessage('Rendering high-quality PNG…');
     try {
       const width = Math.ceil(currentGraph.maxX - currentGraph.minX + GRAPH_EXPORT_PADDING * 2);
       const height = Math.ceil(currentGraph.maxY - currentGraph.minY + GRAPH_EXPORT_PADDING * 2);
@@ -3306,7 +2298,7 @@ export function GraphScreen({
         requestedScale: GRAPH_EXPORT_PIXEL_RATIO,
         backgroundColor: theme.bg,
         onProgress: (completedTiles, totalTiles) => {
-          setExportMessage(`Rendering PNG tile ${completedTiles} of ${totalTiles}…`);
+          setMessage(`Rendering PNG tile ${completedTiles} of ${totalTiles}…`);
         },
       });
       if (result.plan.scale < GRAPH_EXPORT_PIXEL_RATIO) {
@@ -3320,13 +2312,13 @@ export function GraphScreen({
         });
       }
       downloadBlob(`${rootExportName}-tree.png`, result.blob);
-      setExportMessage(
+      setMessage(
         `Tree exported at ${result.plan.scale}× resolution using ` +
           `${result.plan.totalTiles} ${result.plan.totalTiles === 1 ? 'tile' : 'tiles'}.`,
       );
     } catch (error) {
       console.error('High-quality tree PNG export failed.', error);
-      setExportMessage(error instanceof Error ? error.message : 'Tree PNG export failed.');
+      setMessage(error instanceof Error ? error.message : 'Tree PNG export failed.');
     } finally {
       setExportingTree(false);
     }
@@ -3336,21 +2328,26 @@ export function GraphScreen({
   const fitView = useCallback(() => {
     const g = graphRef.current;
     const vp = viewportRef.current;
-    if (!g || vp.w === 0 || vp.h === 0) return false;
-    const bw = Math.max(60, g.maxX - g.minX);
-    const bh = Math.max(60, g.maxY - g.minY);
-    const scale = automaticGraphFitScale(vp.w, vp.h, bw, bh);
-    applyTransform({
-      x: vp.w / 2 - (g.minX + bw / 2) * scale,
-      y: vp.h / 2 - (g.minY + bh / 2) * scale,
-      scale,
-    });
+    if (vp.w === 0 || vp.h === 0) return false;
+    const start = g.nodes.find(({item}) => item.id === 'root');
+    applyTransform(
+      graphFitTransform(
+        vp,
+        g,
+        start ? {x: start.x + start.w / 2, y: start.y + start.h / 2} : {x: 0, y: 0},
+      ),
+    );
     return true;
   }, [applyTransform]);
+  const fitIfNeeded = useCallback(() => {
+    if (!needsFitRef.current || !fitView()) return false;
+    // A tree that starts with a recipe is fitted once more when that is there.
+    needsFitRef.current = Boolean(root.loading);
+    return true;
+  }, [fitView, root]);
 
   useEffect(() => {
-    if (needsFitRef.current && fitView()) {
-      needsFitRef.current = false;
+    if (fitIfNeeded()) {
       anchorNodeRef.current = null;
       return;
     }
@@ -3358,7 +2355,7 @@ export function GraphScreen({
     // moved, so it ends up back under the finger and the rest of the tree moves around it.
     const pinned = anchorNodeRef.current;
     anchorNodeRef.current = null;
-    if (!pinned || !graph) return;
+    if (!pinned) return;
     const laid = graph.nodes.find(candidate => candidate.item.id === pinned.id);
     if (!laid) return;
     const current = transformRef.current;
@@ -3366,7 +2363,7 @@ export function GraphScreen({
     const nextY = pinned.screenY - (laid.y + laid.h / 2) * current.scale;
     if (Math.abs(nextX - current.x) < 0.5 && Math.abs(nextY - current.y) < 0.5) return;
     applyTransform({...current, x: nextX, y: nextY});
-  }, [applyTransform, graph, fitView]);
+  }, [applyTransform, fitIfNeeded, graph]);
 
   const recenterOnGraphPoint = useCallback(
     (graphPoint: {x: number; y: number}) => {
@@ -3376,9 +2373,28 @@ export function GraphScreen({
     },
     [applyTransform],
   );
+  const openMap = useCallback(() => {
+    setShowMap(true);
+    setShowRootActions(false);
+    setMapSeen(true);
+    saveGraphToggle('mapSeen', true);
+  }, []);
+  /** Goes from the map to the last step of a path in the tree, unfolding what hides it. */
+  const showInTree = useCallback(
+    (path: readonly ItemTreeNode[]) => {
+      const node = path[path.length - 1];
+      setShowMap(false);
+      for (const above of path.slice(0, -1)) unfold(above);
+      if (focusVisibleNodeIds && !focusVisibleNodeIds.has(node.id)) setFocusNodeId(null);
+      const {w, h} = viewportRef.current;
+      const current = transformRef.current;
+      applyTransform({...current, scale: Math.max(READABLE_SCALE, current.scale)});
+      anchorNodeRef.current = {id: node.id, screenX: w / 2, screenY: h / 2};
+      bump();
+    },
+    [applyTransform, bump, focusVisibleNodeIds, unfold],
+  );
   // Stable identity, or the memo on the overview cannot hold across a pan.
-  // graphMenuScaleStyle itself is declared past the empty-tree return, so the same zoom is
-  // derived here rather than referenced.
   const minimapStyle = useMemo(
     () =>
       [
@@ -3388,18 +2404,9 @@ export function GraphScreen({
     [interfaceZoom],
   );
   const minimapVisible = useMemo(
-    () => isPanning && isActive && tab === 'graph' && !!graph && shouldShowMinimap(graph, viewportSize, transform),
+    () => isPanning && isActive && tab === 'graph' && shouldShowMinimap(graph, viewportSize, transform),
     [graph, isActive, isPanning, tab, transform, viewportSize],
   );
-  // The bottom notices span to the right edge, which is exactly where the overview sits.
-  const bottomNoticeStyle = useMemo(
-    () =>
-      minimapVisible
-        ? {right: CANVAS_EDGE_INSET + MINIMAP_MAX_WIDTH + 8}
-        : null,
-    [minimapVisible],
-  );
-
   // Wheel and pinch both arrive as a stream rather than as single events, so they coalesce the
   // same way a drag does.
   const zoomAt = useCallback((px: number, py: number, factor: number) => {
@@ -3415,57 +2422,24 @@ export function GraphScreen({
 
   const toggleLowDetail = useCallback(() => {
     setLowDetailEnabled(current => {
-      const next = !current;
-      try {
-        const storage = globalThis.localStorage;
-        if (storage) storage.setItem(LOW_DETAIL_KEY, next ? '1' : '0');
-        else if (Platform.OS === 'web') {
-          console.warn('Low-detail mode is using memory only because localStorage is unavailable.');
-        }
-      } catch (error) {
-        console.error('Low-detail preference could not be saved to localStorage.', error);
-      }
-      return next;
+      saveGraphToggle('fastZoom', !current);
+      return !current;
     });
   }, []);
 
   const toggleCompactMode = useCallback(() => {
+    needsFitRef.current = true;
     setCompactMode(current => {
-      const next = !current;
-      needsFitRef.current = true;
-      try {
-        const storage = globalThis.localStorage;
-        if (storage) {
-          storage.setItem(COMPACT_MODE_KEY, next ? '1' : '0');
-          reportSettingChange(COMPACT_MODE_KEY);
-        }
-        else if (Platform.OS === 'web') {
-          console.warn('Compact graph mode is using memory only because localStorage is unavailable.');
-        }
-      } catch (error) {
-        console.error('Compact graph mode could not be saved to localStorage.', error);
-      }
-      return next;
+      saveGraphToggle('compact', !current);
+      return !current;
     });
   }, []);
 
   const toggleRadialLayout = useCallback(() => {
+    needsFitRef.current = true;
     setRadialLayout(current => {
-      const next = !current;
-      needsFitRef.current = true;
-      try {
-        const storage = globalThis.localStorage;
-        if (storage) {
-          storage.setItem(RADIAL_LAYOUT_KEY, next ? '1' : '0');
-          reportSettingChange(RADIAL_LAYOUT_KEY);
-        }
-        else if (Platform.OS === 'web') {
-          console.warn('Radial graph layout is using memory only because localStorage is unavailable.');
-        }
-      } catch (error) {
-        console.error('Radial graph layout could not be saved to localStorage.', error);
-      }
-      return next;
+      saveGraphToggle('radial', !current);
+      return !current;
     });
   }, []);
 
@@ -3475,44 +2449,84 @@ export function GraphScreen({
       setExpandRecipesOnce(value);
       needsFitRef.current = true;
       if (persistPreference) {
-        try {
-          const storage = globalThis.localStorage;
-          if (storage) {
-          storage.setItem(EXPAND_RECIPES_ONCE_KEY, value ? '1' : '0');
-          reportSettingChange(EXPAND_RECIPES_ONCE_KEY);
-        }
-          else if (Platform.OS === 'web') {
-            console.warn('Expand-once graph mode is using memory only because localStorage is unavailable.');
-          }
-        } catch (error) {
-          console.error('Expand-once graph preference could not be saved to localStorage.', error);
-        }
+        saveGraphToggle('unique', value);
       }
 
       if (value) {
-        const currentRoot = rootRef.current;
-        const duplicates = duplicateRecipeExpansions(currentRoot, graphDirection);
+        const duplicates = duplicateRecipeExpansions(root, graphDirection);
         for (const {node, expansion} of duplicates) {
-          releaseByproductFulfillments(currentRoot, node);
+          releaseByproductFulfillments(root, node);
           node.source = undefined;
           node.deferredRecipeExpansion = expansion;
           node.collapsedSource = undefined;
         }
       } else {
-        for (const node of deferredRecipeExpansionNodes(rootRef.current)) {
+        for (const node of deferredRecipeExpansionNodes(root)) {
           const expansion = node.deferredRecipeExpansion;
           if (!expansion) continue;
           node.deferredRecipeExpansion = undefined;
           // Turning Unique off asks for the duplicates themselves, not for a deep cascade under
           // every one of them, so each still expands within its own budget.
-          void applyRecipeChoice(node, {t: 'recipe', ...expansion}, {
-            expansionBudget: budgetFor(node),
-          });
+          void applyRecipeChoice(node, expansion, {budget: budgetFor(node)});
         }
       }
       bump();
     },
     [applyRecipeChoice, bump, graphDirection],
+  );
+
+  const canOpen = useMemo(() => {
+    const known = new Map<string, boolean>();
+    return ({key, alternatives}: ItemTreeNode) => {
+      let has = known.get(key);
+      if (has === undefined) {
+        has = choicesFor(key, graphDirection, alternatives).length > 0;
+        known.set(key, has);
+      }
+      return has;
+    };
+  }, [choicesFor, graphDirection]);
+  /**
+   * On the map an item is a single thing, so its recipe goes for all of its places. It is applied
+   * right away when it is remembered or the only one there is, unless another one is asked for.
+   */
+  const setRecipeEverywhere = useCallback(
+    (place: ItemTreeNode, wantsAnother: boolean) => {
+      if (place.loading || blockRecursiveExpansion(place, 'set recipe on the map')) return;
+      const choices = choicesFor(place.key, graphDirection, place.alternatives);
+      const preferred = preferredSourceFor(place.key, place.alternatives);
+      const known = wantsAnother ? null : preferred ?? (choices.length === 1 ? choices[0] : null);
+      if (graphDirection === 'inputs' && !expandRecipesOnceRef.current) {
+        const all = recipeCount(root) + preferredSourceTargets(root, place).length;
+        if (all > MOST_REPEATED_RECIPES) {
+          updateExpandRecipesOnce(true, false);
+          setMessage(
+            'This tree is getting very large, so each recipe is now open only once. The amounts still count every place.',
+          );
+        }
+      }
+      if (known === null) {
+        void openPicker(place, treeTotals.byproductCoverageByNode.get(place.id), graphDirection, true)
+          .catch(reportPickerFailure);
+      } else if (known === preferred && graphDirection === 'inputs') {
+        applyPreferredSourceAcrossTree(place, known, budgetFor(place));
+      } else {
+        applyOnlyChoiceWithErrorHandling(place, known);
+      }
+    },
+    [
+      applyOnlyChoiceWithErrorHandling,
+      applyPreferredSourceAcrossTree,
+      budgetFor,
+      choicesFor,
+      graphDirection,
+      openPicker,
+      preferredSourceFor,
+      reportPickerFailure,
+      root,
+      treeTotals,
+      updateExpandRecipesOnce,
+    ],
   );
 
   const toggleCommunityAutoExpand = useCallback(async () => {
@@ -3556,7 +2570,7 @@ export function GraphScreen({
         if (exists) communitySources[favorite.itemKey] = {t: 'recipe', ref: favorite.recipeRef};
       }
       if (Object.keys(communitySources).length === 0) {
-        setExportMessage('No community recipe favorites are available for this pack version yet.');
+        setMessage('No community recipe favorites are available for this pack version yet.');
         return;
       }
       console.info('Community favorites are ready for automatic expansion.', {
@@ -3569,48 +2583,42 @@ export function GraphScreen({
       communityAutoExpandRef.current = true;
       setCommunityAutoExpand(true);
 
-      const currentRoot = rootRef.current;
-      let expandedNodes: ItemTreeNode[] = [];
-      if (currentRoot) {
-        expandedNodes = await autoExpandPreferredNodes(
-          currentRoot,
-          node => preferredSourceFor(node.key),
-          async (node, preferred) => {
-            if (preferred.t === 'recipe') {
-              await applyRecipeChoice(node, preferred, {
-                expandPreferredChildren: false,
-                renderUpdates: false,
-                recordHistory: false,
-              });
-              return;
-            }
-            applyChoice(node, preferred, {renderUpdates: false});
+      const isCurrentRun = () =>
+        communityFavoriteRequestRef.current === requestId && communityAutoExpandRef.current;
+      let redrawAt = Date.now() + AUTO_EXPAND_REDRAW_MS;
+      const expandedNodes = await autoExpandPreferredNodes(
+        root,
+        node => preferredSourceFor(node.key),
+        async (node, preferred) => {
+          if (preferred.t !== 'recipe') {
+            applyChoice(node, preferred, {partOfRun: true});
+            return;
+          }
+          await applyRecipeChoice(node, preferred, {partOfRun: true});
+          // The run gets to these one at a time. Asking for their recipes together keeps it from
+          // waiting for each one in turn.
+          for (const input of node.source?.inputs ?? []) {
+            const next = preferredSourceFor(input.key);
+            if (next?.t === 'recipe') void data.getRecipe(next.ref).catch(() => undefined);
+          }
+        },
+        {
+          shouldContinue: isCurrentRun,
+          onStep: async () => {
+            if (Date.now() < redrawAt || !isCurrentRun()) return;
+            bump();
+            await nextFrame();
+            redrawAt = Date.now() + AUTO_EXPAND_REDRAW_MS;
           },
-          {
-            batchSize: AUTO_EXPAND_BATCH_SIZE,
-            // Nothing is favourited for this item, by the user or anyone else, so the run asks
-            // rather than walking past it and reporting a tree it quietly declined to fill in.
-            resolveMissingSource: async node => {
-              if (
-                communityFavoriteRequestRef.current !== requestId ||
-                !communityAutoExpandRef.current
-              ) {
-                return false;
-              }
-              bump();
-              return requestSourceChoice(node);
-            },
-            shouldContinue: () =>
-              communityFavoriteRequestRef.current === requestId &&
-              communityAutoExpandRef.current,
-            onBatch: async () => {
-              if (communityFavoriteRequestRef.current !== requestId) return;
-              bump();
-              await waitForAutoExpandBatch();
-            },
+          // Nothing is favourited for this item, by the user or anyone else, so the run asks
+          // rather than walking past it and reporting a tree it quietly declined to fill in.
+          resolveMissingSource: async node => {
+            if (!isCurrentRun()) return false;
+            bump();
+            return requestSourceChoice(node);
           },
-        );
-      }
+        },
+      );
       if (communityFavoriteRequestRef.current !== requestId) return;
       const groupedEntries = new Map<string, AutoExpandSummaryEntry>();
       for (const node of expandedNodes) {
@@ -3625,7 +2633,7 @@ export function GraphScreen({
         groupedEntries.set(id, {
           id,
           itemName: displayIngredientName(
-            data.itemsByKey.get(node.key)?.n ?? node.key,
+            itemNameFor(node.key),
             node.tag,
             data.descriptor.minecraftVersion,
           ),
@@ -3635,14 +2643,14 @@ export function GraphScreen({
       }
       setAutoExpandSummary([...groupedEntries.values()]);
       if (expandedNodes.length === 0) {
-        setExportMessage(
+        setMessage(
           'Auto expand is on. No unexpanded nodes in this tree currently match a community favorite.',
         );
       }
       bump();
     } catch (error) {
       console.error('Community recipe favorites could not be loaded for auto expand.', error);
-      setExportMessage('Community favorites could not be loaded.');
+      setMessage('Community favorites could not be loaded.');
     } finally {
       if (communityFavoriteRequestRef.current === requestId) {
         setCommunityAutoExpandLoading(false);
@@ -3655,8 +2663,9 @@ export function GraphScreen({
     communityAutoExpandLoading,
     data.categories,
     data.descriptor,
+    data.getRecipe,
     data.index,
-    data.itemsByKey,
+    itemNameFor,
     data.metaCategories,
     graphDirection,
     preferredSourceFor,
@@ -3665,18 +2674,7 @@ export function GraphScreen({
 
   const updateUseByproducts = useCallback((value: boolean) => {
     setUseByproducts(value);
-    try {
-      const storage = globalThis.localStorage;
-      if (storage) {
-          storage.setItem(USE_BYPRODUCTS_KEY, value ? '1' : '0');
-          reportSettingChange(USE_BYPRODUCTS_KEY);
-        }
-      else if (Platform.OS === 'web') {
-        console.warn('Byproduct-credit preference is using memory only because localStorage is unavailable.');
-      }
-    } catch (error) {
-      console.error('Byproduct-credit preference could not be saved to localStorage.', error);
-    }
+    saveGraphToggle('byproducts', value);
   }, []);
 
   const {publish: publishGraphTotals} = useGraphTotals();
@@ -3713,11 +2711,12 @@ export function GraphScreen({
     treatAsToolRef.current(node, isTool);
   }, []);
   useEffect(() => {
-    if (!isActive || !graphRootKey) return undefined;
+    // A tree that is still opening is a lone item, which has nothing to list.
+    if (!isActive || opening) return undefined;
     publishGraphTotals({
       rootKey: graphRootKey,
       // The production plan is edited in place, so version is what tells this it moved.
-      rootAmount: root?.productionPlan?.amount ?? root?.amount ?? 1,
+      rootAmount: root.productionPlan?.amount ?? root.amount ?? 1,
       totals: treeTotals,
       root,
       version,
@@ -3745,6 +2744,7 @@ export function GraphScreen({
     onResourceTap,
     onSelectAlternative,
     onTreatAsTool,
+    opening,
     pickerLookup,
     publishGraphTotals,
     root,
@@ -3754,10 +2754,8 @@ export function GraphScreen({
     version,
   ]);
 
-
   // Native web listeners handle browser behaviors that React Native Web's
   // responder and inherited userSelect style do not consistently suppress in Safari.
-  // The canvas mounts/unmounts with the empty state, so attach via callback ref.
   const canvasCleanup = useRef<(() => void) | null>(null);
   const setCanvasRef = useCallback(
     (view: View | null) => {
@@ -3911,14 +2909,11 @@ export function GraphScreen({
       interfaceZoom={interfaceZoom}
       onClose={closeTreeShare}
       onShare={shareCurrentTree}
-      onImport={importPortableTree}
+      onImport={importTree}
       onChooseFile={pickPortableTreeFile}
     />
   );
 
-  // Declared above the empty-tree return below: a hook after a conditional return runs only
-  // on the renders that get past it, which React reports as rendering more hooks than the
-  // previous render and refuses to draw.
   const graphSettingOptions = useMemo<GraphSettingOption[]>(() => {
     const closeAfter = (run: () => void) => () => {
       onToggleGraphControls();
@@ -4013,7 +3008,7 @@ export function GraphScreen({
         onPress: closeAfter(clearAllExpansions),
       },
     );
-    if (onClose && openTreeCount > 1) {
+    if (openTreeCount > 1) {
       options.push({
         key: 'close-tree',
         label: 'Close this tree',
@@ -4047,11 +3042,10 @@ export function GraphScreen({
     useByproducts,
   ]);
 
-  // Memoized and hoisted above the empty-tree return, because the element lists below depend on
-  // it and a fresh object each render would rebuild every node.
+  // Memoized, because a fresh object each render would rebuild every node.
   const rootNodeActions = useMemo<RootNodeActionProps | undefined>(
     () =>
-      showRootActions && root
+      showRootActions
         ? {
             amount: root.productionPlan?.amount ?? root.amount ?? 1,
             onAmountChange: updateRootRequestedAmount,
@@ -4071,7 +3065,7 @@ export function GraphScreen({
    * and a props object for every node and edge on its way to the same result.
    */
   const edgeElements = useMemo(
-    () => !rasterLowDetailGraph && renderedGraph?.edges.map((e, i) => (
+    () => renderedGraph.edges.map((e, i) => (
             <View
               key={`e${i}`}
               style={[
@@ -4089,10 +3083,10 @@ export function GraphScreen({
               ]}
             />
           )),
-    [rasterLowDetailGraph, renderedGraph],
+    [renderedGraph],
   );
   const supplyEdgeElements = useMemo(
-    () => !lowDetailGraph && renderedGraph?.supplyEdges.map(edge => (
+    () => !lowDetailGraph && renderedGraph.supplyEdges.map(edge => (
             <View
               key={`byproduct:${edge.targetNodeId}:${edge.producerSourceId}`}
               pointerEvents="none"
@@ -4111,24 +3105,39 @@ export function GraphScreen({
     [lowDetailGraph, renderedGraph],
   );
   const nodeElements = useMemo(
-    () => !rasterLowDetailGraph && renderedGraph?.nodes.map(n =>
-            lowDetailGraph ? (
-              <LowDetailNodeView
-                key={n.id}
-                x={n.x}
-                y={n.y}
-                w={n.w}
-                h={n.h}
-                node={n.item}
-                expanded={n.kind === 'source'}
-                onActions={handleLowDetailNodeActions}
-                onTap={handleLowDetailNodeTap}
-              />
-            ) : compactMode || n.radial ? (
+    () => renderedGraph.nodes.map(n => {
+            if (lowDetailGraph) {
+              return (
+                <LowDetailNodeView
+                  key={n.id}
+                  x={n.x}
+                  y={n.y}
+                  w={n.w}
+                  h={n.h}
+                  node={n.item}
+                  expanded={n.kind === 'source'}
+                  onActions={openNodeMenu}
+                  onTap={onItemTap}
+                />
+              );
+            }
+            const isRoot = n.item.id === 'root';
+            const recursive = isRecursiveItemNode(n.item);
+            const deferred = !!n.item.deferredRecipeExpansion;
+            const coverage = treeTotals.byproductCoverageByNode.get(n.item.id);
+            const choiceCount = recursive
+              ? 0
+              : choicesFor(n.item.key, graphDirection, n.item.alternatives).length;
+            const terminalLabel = recursive
+              ? 'recursive input, expansion disabled'
+              : graphDirection === 'outputs'
+                ? 'no outputs'
+                : 'no inputs';
+            return compactMode || n.radial ? (
               <CompactItemNodeView
                 key={n.id}
                 x={
-                  compactMode && n.item.id === 'root'
+                  compactMode && isRoot
                     ? attachedRootVisualX(
                         n.x,
                         n.w,
@@ -4140,58 +3149,20 @@ export function GraphScreen({
                 y={n.y}
                 node={n.item}
                 requiredAmount={displayedAmountFor(n.item)}
-                byproductCoverage={treeTotals.byproductCoverageByNode.get(n.item.id)}
-                isRoot={n.item.id === 'root'}
-                selectable={
-                  n.item.id === 'root' ||
-                  (!isRecursiveItemNode(n.item) &&
-                    (!!n.item.deferredRecipeExpansion ||
-                      treeTotals.byproductCoverageByNode.has(n.item.id) ||
-                      choicesFor(
-                        n.item.key,
-                        graphDirection,
-                        n.item.alternatives,
-                      ).length > 0))
-                }
-                terminal={
-                  isRecursiveItemNode(n.item) ||
-                  (!n.item.deferredRecipeExpansion &&
-                    choicesFor(
-                      n.item.key,
-                      graphDirection,
-                      n.item.alternatives,
-                    ).length === 0)
-                }
-                terminalLabel={
-                  isRecursiveItemNode(n.item)
-                    ? 'recursive input, expansion disabled'
-                    : graphDirection === 'outputs'
-                      ? 'no outputs'
-                      : 'no inputs'
-                }
+                byproductCoverage={coverage}
+                isRoot={isRoot}
+                selectable={isRoot || (!recursive && (deferred || !!coverage || choiceCount > 0))}
+                terminal={recursive || (!deferred && choiceCount === 0)}
+                terminalLabel={terminalLabel}
                 radial={n.radial === true}
-                radialRoot={radialLayout && n.item.id === 'root'}
+                radialRoot={radialLayout && isRoot}
                 branchLabel={n.compactBranch === true}
                 showLabel
                 showAmounts={showNodeAmounts}
                 collapsedBranch={isCollapsedBranch(n.item)}
-                deferredDuplicate={!!n.item.deferredRecipeExpansion}
-                rootActions={n.item.id === 'root' ? rootNodeActions : undefined}
-                onChangeRecipe={
-                  n.item.id !== 'root' &&
-                  treeTotals.byproductCoverageByNode.has(n.item.id) &&
-                  choicesFor(
-                    n.item.key,
-                    graphDirection,
-                    n.item.alternatives,
-                  ).length > 0
-                    ? () =>
-                        openPickerWithErrorHandling(
-                          n.item,
-                          treeTotals.byproductCoverageByNode.get(n.item.id),
-                        )
-                    : undefined
-                }
+                deferredDuplicate={deferred}
+                rootActions={isRoot ? rootNodeActions : undefined}
+                onChangeRecipe={!isRoot && coverage && choiceCount > 0 ? onChangeRecipe : undefined}
                 radialTap={n.radial === true}
                 onTap={handleCompactNodeTap}
                 onActions={openNodeMenu}
@@ -4203,28 +3174,14 @@ export function GraphScreen({
                 y={n.y}
                 node={n.item}
                 requiredAmount={displayedAmountFor(n.item)}
-                byproductCoverage={treeTotals.byproductCoverageByNode.get(n.item.id)}
-                isRoot={n.item.id === 'root'}
-                expandable={
-                  !isRecursiveItemNode(n.item) &&
-                  (!!n.item.deferredRecipeExpansion ||
-                    choicesFor(
-                      n.item.key,
-                      graphDirection,
-                      n.item.alternatives,
-                    ).length > 0)
-                }
+                byproductCoverage={coverage}
+                isRoot={isRoot}
+                expandable={deferred ? !recursive : choiceCount > 0}
                 collapsedBranch={isCollapsedBranch(n.item)}
-                deferredDuplicate={!!n.item.deferredRecipeExpansion}
-                terminalLabel={
-                  isRecursiveItemNode(n.item)
-                    ? 'recursive input, expansion disabled'
-                    : graphDirection === 'outputs'
-                      ? 'no outputs'
-                      : 'no inputs'
-                }
+                deferredDuplicate={deferred}
+                terminalLabel={terminalLabel}
                 showAmounts={showNodeAmounts}
-                rootActions={n.item.id === 'root' ? rootNodeActions : undefined}
+                rootActions={isRoot ? rootNodeActions : undefined}
                 onTap={handleItemNodeTap}
                 onInfo={handleNodeInfo}
                 onActions={openNodeMenu}
@@ -4238,30 +3195,22 @@ export function GraphScreen({
                 h={n.h}
                 item={n.item}
                 requiredAmount={displayedAmountFor(n.item)}
-                byproductCoverage={treeTotals.byproductCoverageByNode.get(n.item.id)}
+                byproductCoverage={coverage}
                 source={n.source!}
-                isRoot={n.item.id === 'root'}
-                radialRoot={radialLayout && n.item.id === 'root'}
+                isRoot={isRoot}
+                radialRoot={radialLayout && isRoot}
                 focused={n.source?.id === focusedSourceId}
                 animateMobs={animateMobs}
                 showAmounts={showNodeAmounts}
-                rootActions={n.item.id === 'root' ? rootNodeActions : undefined}
-                canSwap={
-                  n.item.id !== 'root' &&
-                  !isRecursiveItemNode(n.item) &&
-                  choicesFor(
-                    n.item.key,
-                    graphDirection,
-                    n.item.alternatives,
-                  ).length > 1
-                }
+                rootActions={isRoot ? rootNodeActions : undefined}
+                canSwap={!isRoot && choiceCount > 1}
                 onCollapse={onItemTap}
                 onSwap={handleNodeSwap}
                 onInfo={handleNodeInfo}
                 onActions={openNodeMenu}
               />
-            ),
-          ),
+            );
+          }),
     [
       animateMobs,
       choicesFor,
@@ -4274,10 +3223,10 @@ export function GraphScreen({
       handleNodeInfo,
       handleNodeSwap,
       isCollapsedBranch,
+      onChangeRecipe,
       onItemTap,
       openNodeMenu,
       radialLayout,
-      rasterLowDetailGraph,
       renderedGraph,
       rootNodeActions,
       showNodeAmounts,
@@ -4285,29 +3234,23 @@ export function GraphScreen({
     ],
   );
 
-  if (!graphRootKey || !root) {
-    return (
-      <View style={styles.emptyWrap}>
-        <Text style={styles.emptyTitle}>No item selected</Text>
-        <Text style={styles.emptyText}>
-          Open an item and tap one of its recipe cards to start a crafting tree. Tap nodes to
-          expand how each item is obtained — recipes, mining, or mob drops.
-        </Text>
-        <TouchableOpacity
-          {...signalTarget('graph.empty.browse-items')}
-          style={styles.emptyBtn}
-          onPress={() => setTab('items')}>
-          <Text style={styles.emptyBtnText}>Browse items</Text>
-        </TouchableOpacity>
-        {treeShareModal}
-      </View>
-    );
-  }
-
   const graphMenuScaleStyle =
     Platform.OS === 'web'
       ? ({zoom: interfaceZoom} as unknown as object)
       : {transform: [{scale: interfaceZoom}], transformOrigin: 'top right', maxWidth: `${96 / interfaceZoom}%`} as const;
+  /** Web zoom enlarges the insets of a control along with it; a native transform does not. */
+  const insetScale = Platform.OS === 'web' ? 1 : interfaceZoom;
+  const noticesStyle = [
+    graphMenuScaleStyle,
+    Platform.OS !== 'web' && {transformOrigin: 'bottom left'},
+    {
+      left: CANVAS_EDGE_INSET,
+      // The overview sits in the other corner while the tree is being moved.
+      right: CANVAS_EDGE_INSET + (minimapVisible ? MINIMAP_MAX_WIDTH + 8 : 0),
+      bottom: CANVAS_EDGE_INSET + (FIT_CONTROL_SIZE + 10) * insetScale,
+    },
+  ];
+  const suggestMap = !mapSeen && !opening && graph.nodes.length >= SUGGEST_MAP_FROM;
   const nodeMenuDirection: GraphDirection =
     nodeMenu?.node.id === 'root' ? 'inputs' : graphDirection;
   const nodeMenuChoiceCount = nodeMenu
@@ -4345,26 +3288,28 @@ export function GraphScreen({
               : nextViewport,
           );
           // The graph tab mounts hidden; fit once it actually gets a size.
-          if (needsFitRef.current && fitView()) {
-            needsFitRef.current = false;
-          }
+          fitIfNeeded();
         }}
         {...responder.panHandlers}>
-        {rasterLowDetailGraph && (
-          <LowDetailGraphCanvas
-            nodes={renderedGraph?.nodes ?? []}
-            edges={renderedGraph?.edges ?? []}
-            transform={displayTransform}
+        {showOverview && (
+          <TreeOverviewCanvas
+            graph={graph}
+            supplyEdges={supplyEdges}
+            transform={transform}
             viewport={viewportSize}
+            plain={lowDetailEnabled}
+            stateOf={overviewStateOf}
+            titleOf={overviewTitleOf}
+            onTap={handleOverviewTap}
+            onActions={handleOverviewActions}
           />
         )}
         {/*
           Keep translation outside the detailed web scale layer. Detailed nodes
-          use CSS zoom for crisp text and pixel art. The web low-detail tier is
-          painted above as one fixed canvas; this transformed path remains for
-          native low-detail nodes.
+          use CSS zoom for crisp text and pixel art. From afar the web draws all
+          but the starting item on the canvas above.
         */}
-        <View
+        <Animated.View
           style={[
             styles.anchor,
             Platform.OS !== 'web' && styles.nativeAnchor,
@@ -4380,13 +3325,7 @@ export function GraphScreen({
                   ],
                   willChange: 'transform',
                 } as unknown as object)
-              : {
-                  transform: [
-                    {translateX: displayTransform.x},
-                    {translateY: displayTransform.y},
-                    {scale: displayTransform.scale},
-                  ],
-                },
+              : movingStyle,
           ]}>
           <View
             ref={anchorRef}
@@ -4395,257 +3334,256 @@ export function GraphScreen({
               styles.anchor,
               Platform.OS !== 'web' && styles.nativeAnchor,
               Platform.OS === 'web' && !displayTransform.nativeScale
-                ? lowDetailGraph
-                  ? ({
-                      transform: [{scale: displayTransform.scale}],
-                      transformOrigin: '0 0',
-                      willChange: 'transform',
-                    } as unknown as object)
-                  : ({zoom: displayTransform.scale} as unknown as object)
+                ? ({zoom: displayTransform.scale} as unknown as object)
                 : null,
             ]}>
-          {edgeElements}
-          {supplyEdgeElements}
-          {nodeElements}
+            {edgeElements}
+            {supplyEdgeElements}
+            {nodeElements}
           </View>
-        </View>
+        </Animated.View>
       </View>
 
-      {graphLayout.fallback && (
-        <View
-          style={[styles.layoutFallbackNotice, bottomNoticeStyle, graphMenuScaleStyle]}
-          accessibilityRole="alert">
-          <Text style={[styles.layoutFallbackText, noSelect]}>{graphLayout.fallback}</Text>
-        </View>
-      )}
-
-      <View
-        style={[styles.controls, graphMenuScaleStyle]}
-        onLayout={event => {
-          const {height} = event.nativeEvent.layout;
-          setControlsHeight(current => (current === height ? current : height));
-        }}>
-        {showGraphControls && Platform.OS === 'web' && (
-          <View style={styles.controlOptions}>
-            <CtrlBtn
-              label="Radial"
-              metricsId="graph.control.radial"
-              active={radialLayout}
-              onPress={toggleRadialLayout}
-            />
-            <CtrlBtn
-              label="Compact"
-              metricsId="graph.control.compact"
-              active={compactMode}
-              onPress={toggleCompactMode}
-            />
-            <CtrlBtn
-              label="Unique"
-              accessibilityLabel="Use unique recipes"
-              metricsId="graph.control.expand-once"
-              active={expandRecipesOnce}
-              onPress={() => updateExpandRecipesOnce(!expandRecipesOnce)}
-            />
-            {Platform.OS === 'web' && (
-              <CtrlBtn
-                label="Fast zoom"
-                accessibilityLabel={
-                  lowDetailEnabled
-                    ? 'Draw full detail when zoomed out'
-                    : 'Draw zoomed-out trees as flat chips so they stay interactive'
-                }
-                metricsId="graph.control.low-detail"
-                active={lowDetailEnabled}
-                onPress={toggleLowDetail}
-              />
-            )}
-            {/* Everything past this point is an action rather than a view toggle, and none of it
-                is reached often enough to earn a permanent row across a phone's canvas. */}
-            <CtrlBtn
-              label="More ⋯"
-              accessibilityLabel={showMoreControls ? 'Hide more graph actions' : 'Show more graph actions'}
-              metricsId="graph.control.more"
-              active={showMoreControls}
-              onPress={() => setShowMoreControls(value => !value)}
-            />
-          </View>
-        )}
-        <TouchableOpacity
-          {...signalTarget('graph.control.menu')}
-          accessibilityRole="button"
-          accessibilityLabel={
-            Platform.OS === 'web'
-              ? showGraphControls
-                ? 'Collapse graph controls'
-                : 'Expand graph controls'
-              : 'Open graph settings'
-          }
-          accessibilityState={{expanded: showGraphControls}}
-          style={[
-            styles.ctrlBtn,
-            styles.controlMenuBtn,
-            Platform.OS === 'web' && !showGraphControls && styles.controlMenuBtnCollapsed,
-            showGraphControls && Platform.OS === 'web' && styles.ctrlBtnActive,
-          ]}
-          onPress={onToggleGraphControls}>
-          <View style={styles.ctrlBtnContent}>
-            {Platform.OS === 'web' ? (
-              <>
-                {!showGraphControls && (
-                  <Text style={[styles.ctrlBtnText, noSelect]}>Graph controls</Text>
-                )}
-                <DisclosureChevron
-                  expanded={showGraphControls}
-                  color={showGraphControls ? theme.accent : theme.text}
-                  size={18}
-                  strokeWidth={2.4}
+      {!showMap && (
+        <>
+          <View
+            style={[styles.controls, graphMenuScaleStyle]}
+            onLayout={event => {
+              const {height} = event.nativeEvent.layout;
+              setControlsHeight(current => (current === height ? current : height));
+            }}>
+            {showGraphControls && Platform.OS === 'web' && (
+              <View style={styles.controlOptions}>
+                <GraphControlButton
+                  label="Radial"
+                  metricsId="graph.control.radial"
+                  active={radialLayout}
+                  onPress={toggleRadialLayout}
                 />
-              </>
-            ) : (
-              <AppIcon name="graphSettings" color={theme.text} />
+                <GraphControlButton
+                  label="Compact"
+                  metricsId="graph.control.compact"
+                  active={compactMode}
+                  onPress={toggleCompactMode}
+                />
+                <GraphControlButton
+                  label="Unique"
+                  accessibilityLabel="Use unique recipes"
+                  metricsId="graph.control.expand-once"
+                  active={expandRecipesOnce}
+                  onPress={() => updateExpandRecipesOnce(!expandRecipesOnce)}
+                />
+                {Platform.OS === 'web' && (
+                  <GraphControlButton
+                    label="Fast zoom"
+                    accessibilityLabel={
+                      lowDetailEnabled
+                        ? 'Draw full detail when zoomed out'
+                        : 'Draw zoomed-out trees as flat chips so they stay interactive'
+                    }
+                    metricsId="graph.control.low-detail"
+                    active={lowDetailEnabled}
+                    onPress={toggleLowDetail}
+                  />
+                )}
+                {/* Everything past this point is an action rather than a view toggle, and none of it
+                    is reached often enough to earn a permanent row across a phone's canvas. */}
+                <GraphControlButton
+                  label="More ⋯"
+                  accessibilityLabel={showMoreControls ? 'Hide more graph actions' : 'Show more graph actions'}
+                  metricsId="graph.control.more"
+                  active={showMoreControls}
+                  onPress={() => setShowMoreControls(value => !value)}
+                />
+              </View>
             )}
-          </View>
-        </TouchableOpacity>
-      </View>
-      {showGraphControls && showMoreControls && Platform.OS === 'web' && (
-        <View
-          style={[
-            styles.moreControls,
-            controlsHeight > 0 ? {top: CONTROLS_TOP_INSET + controlsHeight + 6} : null,
-            graphMenuScaleStyle,
-          ]}>
-          {graphDirection === 'inputs' && !/^local-[a-f0-9]{16}$/u.test(data.descriptor.slug) && (
-            <CtrlBtn
-              label={
-                communityAutoExpandLoading
-                  ? communityAutoExpand
-                    ? 'Expanding…'
-                    : 'Loading…'
-                  : communityAutoExpand
-                    ? 'Auto expand on'
-                    : 'Auto expand'
-              }
-              accessibilityLabel={
-                communityAutoExpand
-                  ? 'Stop automatically expanding community favorite recipes'
-                  : 'Automatically expand community favorite recipes'
-              }
-              metricsId="graph.control.community-auto-expand"
-              active={communityAutoExpand}
-              onPress={() => void toggleCommunityAutoExpand()}
-            />
-          )}
-          {graphDirection === 'inputs' && (
-            <CtrlBtn
-              label="Use byproducts"
-              accessibilityLabel={
-                useByproducts
-                  ? 'Stop counting byproducts against what the tree needs'
-                  : 'Count byproducts against what the tree needs'
-              }
-              metricsId="graph.totals.use-byproducts"
-              active={useByproducts}
-              onPress={() => updateUseByproducts(!useByproducts)}
-            />
-          )}
-          <CtrlBtn
-            label={exportingTree ? 'Rendering…' : 'Export HQ PNG'}
-            accessibilityLabel="Export the tree as a high-resolution image"
-            metricsId="graph.totals.export-png"
-            onPress={() => {
-              if (exportingTree) return;
-              setShowMoreControls(false);
-              void exportTreeImage();
-            }}
-          />
-          <CtrlBtn
-            label="Share"
-            metricsId="graph.control.share"
-            onPress={() => {
-              setShowMoreControls(false);
-              setShowTreeShare(true);
-            }}
-          />
-          <CtrlBtn
-            label="Clear all"
-            accessibilityLabel="Discard this recipe tree entirely"
-            metricsId="graph.control.clear-all"
-            onPress={() => {
-              setShowMoreControls(false);
-              clearAllExpansions();
-            }}
-          />
-          {onClose && openTreeCount > 1 && (
-            <CtrlBtn
-              label="Close tree"
-              accessibilityLabel="Close this recipe tree"
-              metricsId="graph.control.close-tree"
-              onPress={() => {
-                setShowMoreControls(false);
-                onClose();
-              }}
-            />
-          )}
-        </View>
-      )}
-      {recipeImportNotice && (
-        <View
-          style={[
-            styles.uniqueModeNotice,
-            bottomNoticeStyle,
-            graphMenuScaleStyle,
-          ]}
-          accessibilityRole="alert">
-          <Text style={[styles.uniqueModeNoticeText, noSelect]}>
-            <Text style={styles.treeImportNoticeTitle}>Partial import. </Text>
-            {recipeImportNotice}
-          </Text>
-          <View style={styles.treeImportNoticeActions}>
-            {recipeImportReport ? (
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Open partial import details"
-                style={styles.treeImportNoticeDetails}
-                onPress={() => setShowRecipeImportDetails(true)}>
-                <Text style={styles.treeImportNoticeDetailsText}>Open details</Text>
-              </TouchableOpacity>
-            ) : null}
             <TouchableOpacity
+              {...signalTarget('graph.control.menu')}
               accessibilityRole="button"
-              accessibilityLabel="Dismiss partial import notice"
-              style={styles.uniqueModeNoticeDismiss}
-              onPress={() => {
-                onRecipeImportReportChange?.(null);
-                setShowRecipeImportDetails(false);
-                onRecipeImportNoticeChange?.(null);
-              }}>
-              <Text style={styles.uniqueModeNoticeDismissText}>Got it</Text>
+              accessibilityLabel={
+                Platform.OS === 'web'
+                  ? showGraphControls
+                    ? 'Collapse graph controls'
+                    : 'Expand graph controls'
+                  : 'Open graph settings'
+              }
+              {...controlState({expanded: showGraphControls})}
+              style={[
+                controlStyles.ctrlBtn,
+                styles.controlMenuBtn,
+                Platform.OS === 'web' && !showGraphControls && styles.controlMenuBtnCollapsed,
+                showGraphControls && Platform.OS === 'web' && controlStyles.ctrlBtnActive,
+              ]}
+              onPress={onToggleGraphControls}>
+              <View style={controlStyles.ctrlBtnContent}>
+                {Platform.OS === 'web' ? (
+                  <>
+                    {!showGraphControls && (
+                      <Text style={[controlStyles.ctrlBtnText, noSelect]}>Graph controls</Text>
+                    )}
+                    <DisclosureChevron
+                      expanded={showGraphControls}
+                      color={showGraphControls ? theme.accent : theme.text}
+                      size={18}
+                      strokeWidth={2.4}
+                    />
+                  </>
+                ) : (
+                  <AppIcon name="graphSettings" color={theme.text} />
+                )}
+              </View>
             </TouchableOpacity>
           </View>
-        </View>
+          {showGraphControls && showMoreControls && Platform.OS === 'web' && (
+            <View
+              style={[
+                styles.moreControls,
+                controlsHeight > 0 ? {top: CONTROLS_TOP_INSET + controlsHeight + 6} : null,
+                graphMenuScaleStyle,
+              ]}>
+              {graphDirection === 'inputs' && !/^local-[a-f0-9]{16}$/u.test(data.descriptor.slug) && (
+                <GraphControlButton
+                  label={
+                    communityAutoExpandLoading
+                      ? communityAutoExpand
+                        ? 'Expanding…'
+                        : 'Loading…'
+                      : communityAutoExpand
+                        ? 'Auto expand on'
+                        : 'Auto expand'
+                  }
+                  accessibilityLabel={
+                    communityAutoExpand
+                      ? 'Stop automatically expanding community favorite recipes'
+                      : 'Automatically expand community favorite recipes'
+                  }
+                  metricsId="graph.control.community-auto-expand"
+                  active={communityAutoExpand}
+                  onPress={() => void toggleCommunityAutoExpand()}
+                />
+              )}
+              {graphDirection === 'inputs' && (
+                <GraphControlButton
+                  label="Use byproducts"
+                  accessibilityLabel={
+                    useByproducts
+                      ? 'Stop counting byproducts against what the tree needs'
+                      : 'Count byproducts against what the tree needs'
+                  }
+                  metricsId="graph.totals.use-byproducts"
+                  active={useByproducts}
+                  onPress={() => updateUseByproducts(!useByproducts)}
+                />
+              )}
+              <GraphControlButton
+                label={exportingTree ? 'Rendering…' : 'Export HQ PNG'}
+                accessibilityLabel="Export the tree as a high-resolution image"
+                metricsId="graph.totals.export-png"
+                onPress={() => {
+                  if (exportingTree) return;
+                  setShowMoreControls(false);
+                  void exportTreeImage();
+                }}
+              />
+              <GraphControlButton
+                label="Share"
+                metricsId="graph.control.share"
+                onPress={() => {
+                  setShowMoreControls(false);
+                  setShowTreeShare(true);
+                }}
+              />
+              <GraphControlButton
+                label="Clear all"
+                accessibilityLabel="Discard this recipe tree entirely"
+                metricsId="graph.control.clear-all"
+                onPress={() => {
+                  setShowMoreControls(false);
+                  clearAllExpansions();
+                }}
+              />
+              {openTreeCount > 1 && (
+                <GraphControlButton
+                  label="Close tree"
+                  accessibilityLabel="Close this recipe tree"
+                  metricsId="graph.control.close-tree"
+                  onPress={() => {
+                    setShowMoreControls(false);
+                    onClose();
+                  }}
+                />
+              )}
+            </View>
+          )}
+          <TouchableOpacity
+            {...signalTarget('graph.control.fit')}
+            accessibilityRole="button"
+            accessibilityLabel="Fit graph to view"
+            style={[
+              controlStyles.ctrlBtn,
+              styles.fitControl,
+              graphMenuScaleStyle,
+              Platform.OS !== 'web' && {transformOrigin: 'bottom left'},
+            ]}
+            onPress={fitView}>
+            <Text style={[controlStyles.ctrlBtnText, styles.fitControlIcon]}>⛶</Text>
+          </TouchableOpacity>
+          {onOpenGuide && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Open graph info and guide"
+              style={[
+                controlStyles.ctrlBtn,
+                styles.fitControl,
+                graphMenuScaleStyle,
+                {left: CANVAS_EDGE_INSET + (FIT_CONTROL_SIZE + 8) * insetScale},
+                Platform.OS !== 'web' && {transformOrigin: 'bottom left'},
+              ]}
+              onPress={onOpenGuide}>
+              <AppIcon name="info" color={theme.text} />
+            </TouchableOpacity>
+          )}
+          <View
+            style={[
+              styles.mapControl,
+              graphMenuScaleStyle,
+              {left: CANVAS_EDGE_INSET + (FIT_CONTROL_SIZE + 8) * (onOpenGuide ? 2 : 1) * insetScale},
+              Platform.OS !== 'web' && {transformOrigin: 'bottom left'},
+            ]}>
+            <GraphControlButton
+              icon="map"
+              label="Map"
+              accessibilityLabel="Show the whole tree as a map"
+              metricsId="graph.map.open"
+              onPress={openMap}
+            />
+          </View>
+        </>
       )}
-      <TouchableOpacity
-        {...signalTarget('graph.control.fit')}
-        accessibilityRole="button"
-        accessibilityLabel="Fit graph to view"
-        style={[styles.ctrlBtn, styles.fitControl, graphMenuScaleStyle, Platform.OS !== 'web' && {transformOrigin: 'bottom left'}]}
-        onPress={fitView}>
-        <Text style={[styles.ctrlBtnText, styles.fitControlIcon]}>⛶</Text>
-      </TouchableOpacity>
-      {onOpenGuide && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open graph info and guide" style={[styles.ctrlBtn, styles.fitControl, graphMenuScaleStyle, {left: CANVAS_EDGE_INSET + (FIT_CONTROL_SIZE + 8) * interfaceZoom}, Platform.OS !== 'web' && {transformOrigin: 'bottom left'}]} onPress={onOpenGuide}>
-        <AppIcon name="info" color={theme.text} />
-      </TouchableOpacity>}
-      {exportMessage && (
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={`${exportMessage}. Dismiss.`}
-          style={[styles.exportNotice, bottomNoticeStyle, graphMenuScaleStyle]}
-          onPress={() => setExportMessage(null)}>
-          <Text style={[styles.exportNoticeText, noSelect]}>{exportMessage}</Text>
-          <Text style={[styles.exportNoticeDismiss, noSelect]}>✕</Text>
-        </TouchableOpacity>
-      )}
-      {focus && (
+      <TreeNotices style={noticesStyle}>
+        {suggestMap && (
+          <TreeNotice
+            text="The map shows all of this tree on one screen."
+            action={{label: 'Open map', onPress: openMap}}
+            onDismiss={() => {
+              setMapSeen(true);
+              saveGraphToggle('mapSeen', true);
+            }}
+          />
+        )}
+        {graphLayout.fallback && !showMap && <TreeNotice warning text={graphLayout.fallback} />}
+        {notice && <TreeNotice warning text={notice} onDismiss={onDismissNotice} />}
+        {incomplete && !showMap && (
+          <TreeNotice
+            warning
+            text={incompleteTreeText(incomplete)}
+            action={{label: 'Details', onPress: () => setShowLostBranches(true)}}
+            onDismiss={() => setIncomplete(null)}
+          />
+        )}
+        {message && <TreeNotice text={message} onDismiss={() => setMessage(null)} />}
+      </TreeNotices>
+      {focus && !showMap && (
         <TouchableOpacity
           {...signalTarget('graph.focus.clear')}
           accessibilityRole="button"
@@ -4662,13 +3600,35 @@ export function GraphScreen({
           <Text style={[styles.focusChipClear, noSelect]}>Show all ✕</Text>
         </TouchableOpacity>
       )}
-      {graph && minimapVisible && (
+      {minimapVisible && !showMap && (
         <GraphMinimap
           layout={graph}
-          transform={transform}
+          transformRef={transformRef}
+          watchTransform={watchTransform}
           viewport={viewportSize}
           onRecenter={recenterOnGraphPoint}
           style={minimapStyle}
+        />
+      )}
+      {showMap && (
+        <TreeMapView
+          tree={{
+            root,
+            version,
+            direction: graphDirection,
+            totals: treeTotals,
+            amountFor: displayedAmountFor,
+            canOpen,
+          }}
+          startAt={focus && focusNodeId}
+          onSetRecipe={setRecipeEverywhere}
+          onRemoveRecipe={unsetRecipes}
+          isInFront={isActive && tab === 'graph' && !nodeMenu && !pickerLookup}
+          onClose={() => setShowMap(false)}
+          onShowInTree={showInTree}
+          onOpenItem={openItem}
+          onMenu={openNodeMenu}
+          onGrab={onSwipeSuppressChange}
         />
       )}
       {Platform.OS !== 'web' && (
@@ -4883,21 +3843,20 @@ export function GraphScreen({
               if (p.direction === 'inputs') {
                 setPreferredSource(p.target.key, p.rememberSource ? choice : null);
               }
-              pendingRootChoiceRef.current = {
-                key: p.target.key,
-                direction: p.direction,
-                choice,
-              };
-              changeGraphDirection(p.direction);
+              changeGraphDirection(
+                treeId,
+                p.direction,
+                choice.t === 'recipe' ? choice.ref : null,
+              );
               return;
             }
             if (p.direction === 'outputs') {
               p.target.source = undefined;
-              applyChoice(p.target, choice, {expansionBudget: budgetFor(p.target)});
+              applyChoice(p.target, choice, {budget: budgetFor(p.target)});
               return;
             }
             if (p.target.source) {
-              releaseByproductFulfillmentsFromSubtree(p.target);
+              releaseByproductFulfillments(root, p.target);
             }
             p.target.source = undefined;
             if (p.byproductCoverage && p.byproductCoverage.remainingAmount > 0) {
@@ -4909,11 +3868,11 @@ export function GraphScreen({
               };
             }
             setPreferredSource(p.target.key, p.rememberSource ? choice : null);
-            if (p.rememberSource) {
+            if (p.rememberSource || p.everywhere) {
               applyPreferredSourceAcrossTree(p.target, choice, budgetFor(p.target));
               return;
             }
-            applyChoice(p.target, choice, {expansionBudget: budgetFor(p.target)});
+            applyChoice(p.target, choice, {budget: budgetFor(p.target)});
           }}
         />
       )}
@@ -4955,9 +3914,10 @@ export function GraphScreen({
             nodeMenu.node.id === 'root' ? updateRootRequestedAmount : undefined
           }
           onUnsetRecipe={() => unsetNodeRecipe(nodeMenu.node)}
-          onCollapseRecipe={() => collapseNodeRecipe(nodeMenu.node)}
+          // The map shows folded branches too, and has no root node to attach controls to.
+          onCollapseRecipe={showMap ? undefined : () => collapseNodeRecipe(nodeMenu.node)}
           onToggleRootControls={
-            nodeMenu.node.id === 'root'
+            nodeMenu.node.id === 'root' && !showMap
               ? () => {
                   setShowRootActions(value => !value);
                   setNodeMenu(null);
@@ -4965,7 +3925,10 @@ export function GraphScreen({
               : undefined
           }
           rootControlsShown={showRootActions}
-          onFocusBranch={() => focusBranch(nodeMenu.node)}
+          onFocusBranch={() => {
+            setShowMap(false);
+            focusBranch(nodeMenu.node);
+          }}
           isFocused={focusNodeId === nodeMenu.node.id}
           treatAsTool={{
             isTool: isCatalyst(nodeMenu.node),
@@ -4974,1097 +3937,29 @@ export function GraphScreen({
         />
       )}
       {treeShareModal}
-      <RecipeImportDetailsModal
-        report={isActive && showRecipeImportDetails ? recipeImportReport : null}
+      <LostBranchesModal
+        branches={isActive && showLostBranches && incomplete ? incomplete.lostBranches : null}
+        itemNameFor={itemNameFor}
         interfaceZoom={interfaceZoom}
-        onClose={() => setShowRecipeImportDetails(false)}
+        onClose={() => setShowLostBranches(false)}
       />
       <AutoExpandSummaryModal
         entries={isActive ? autoExpandSummary : null}
         interfaceZoom={interfaceZoom}
         onClose={() => setAutoExpandSummary(null)}
       />
-    </View>
-  );
-}
-
-type RootNodeActionProps = {
-  amount: number;
-  onAmountChange: (amount: number) => void;
-  onChangeRecipe: () => void;
-  onAddUsedBy: () => void;
-};
-
-const ROOT_AMOUNT_STEPPER_HEIGHT = 86;
-
-function RootAmountStepper({
-  amount,
-  onAmountChange,
-}: Pick<RootNodeActionProps, 'amount' | 'onAmountChange'>) {
-  const [amountText, setAmountText] = useState(String(amount));
-  useEffect(() => setAmountText(String(amount)), [amount]);
-  const adjustAmount = (direction: -1 | 1) => {
-    onAmountChange(amount + direction);
-  };
-  const updateAmountText = (value: string) => {
-    setAmountText(value);
-    const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed >= 1) onAmountChange(parsed);
-  };
-
-  return (
-    <View style={styles.rootNodeAmountRail}>
-      <TouchableOpacity
-        {...signalTarget('graph.root-actions.amount.increase')}
-        accessibilityRole="button"
-        accessibilityLabel="Increase requested amount"
-        style={[styles.rootNodeStepButton, styles.rootNodeIncreaseButton]}
-        onPress={() => adjustAmount(1)}>
-        <Text style={[styles.rootNodeStepText, styles.rootNodeIncreaseText]}>+</Text>
-      </TouchableOpacity>
-      <TextInput
-        accessibilityLabel="Amount requested"
-        style={styles.rootNodeAmountInput}
-        value={amountText}
-        onChangeText={updateAmountText}
-        onBlur={() => setAmountText(String(amount))}
-        keyboardType="number-pad"
-        inputMode="numeric"
-        selectTextOnFocus
-      />
-      <TouchableOpacity
-        {...signalTarget('graph.root-actions.amount.decrease')}
-        accessibilityRole="button"
-        accessibilityLabel="Decrease requested amount"
-        style={styles.rootNodeStepButton}
-        onPress={() => adjustAmount(-1)}>
-        <Text style={styles.rootNodeStepText}>−</Text>
-      </TouchableOpacity>
-    </View>
-  );
-}
-
-function RootActionButtons({
-  onChangeRecipe,
-  onAddUsedBy,
-}: Pick<RootNodeActionProps, 'onChangeRecipe' | 'onAddUsedBy'>) {
-  return (
-    <View style={styles.rootNodeActionButtons}>
-      <TouchableOpacity
-        {...signalTarget('graph.root-actions.change-recipe')}
-        accessibilityRole="button"
-        style={styles.rootNodeSecondaryAction}
-        onPress={onChangeRecipe}>
-        <Text style={styles.rootNodeSecondaryActionText}>Change recipe</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        {...signalTarget('graph.root-actions.add-used-by')}
-        accessibilityRole="button"
-        style={styles.rootNodePrimaryAction}
-        onPress={onAddUsedBy}>
-        <Text style={styles.rootNodePrimaryActionText}>Add used by</Text>
-      </TouchableOpacity>
-    </View>
-  );
-}
-
-function AttachedRootActions({
-  actions,
-  nodeX,
-  nodeY,
-  nodeWidth,
-  nodeHeight,
-  buttonWidth,
-}: {
-  actions: RootNodeActionProps;
-  nodeX: number;
-  nodeY: number;
-  nodeWidth: number;
-  nodeHeight: number;
-  buttonWidth: number;
-}) {
-  const wrapperLeft = nodeX - (buttonWidth - nodeWidth) / 2;
-  const nodeLeft = (buttonWidth - nodeWidth) / 2;
-  return (
-    <View
-      pointerEvents="box-none"
-      style={[
-        styles.attachedRootActions,
-        {
-          left: wrapperLeft,
-          top: nodeY,
-          width: Math.max(buttonWidth, nodeLeft + nodeWidth + 40),
-          height: nodeHeight + 62,
-        },
-      ]}>
-      <View
-        style={[
-          styles.attachedRootStepper,
-          {
-            left: nodeLeft + nodeWidth + 6,
-            top: Math.max(0, (nodeHeight - ROOT_AMOUNT_STEPPER_HEIGHT) / 2),
-          },
-        ]}>
-        <RootAmountStepper {...actions} />
-      </View>
-      <View
-        style={[
-          styles.attachedRootButtons,
-          {left: 0, top: nodeHeight + 24, width: buttonWidth},
-        ]}>
-        <RootActionButtons {...actions} />
-      </View>
-    </View>
-  );
-}
-
-/**
- * Unreferenced on purpose: the canvas panel and its toggle were removed when the totals controls
- * were split into standalone settings, and totals are moving to a tab of their own. Kept because
- * that tab needs exactly this rendering, along with TreeTotalsSection below.
- */
-function TreeTotalsPanel({
-  interfaceZoom,
-  top,
-  totals,
-  useByproducts,
-  exportingTree,
-  exportMessage,
-  onUseByproductsChange,
-  onExportTotals,
-  onExportTree,
-  onIngredientTap,
-  onOpenItem,
-}: {
-  interfaceZoom: number;
-  /** Measured clearance below the controls, which wrap onto more rows as the screen narrows. */
-  top?: number;
-  totals: TreeTotals;
-  useByproducts: boolean;
-  exportingTree: boolean;
-  exportMessage: string | null;
-  onUseByproductsChange: (value: boolean) => void;
-  onExportTotals: () => void;
-  onExportTree: () => void;
-  onIngredientTap: (total: TreeTotal, kind: TreeTotalTargetKind) => void;
-  onOpenItem: (key: string) => void;
-}) {
-  return (
-    <View
-      style={[
-        styles.totalsPanel,
-        top === undefined ? null : {top},
-        Platform.OS === 'web'
-          ? ({zoom: interfaceZoom} as unknown as object)
-          : null,
-      ]}>
-      <View style={styles.totalsHeader}>
-        <Text style={[styles.totalsTitle, noSelect]}>Tree totals</Text>
-        <TouchableOpacity
-          {...signalTarget('graph.totals.use-byproducts')}
-          accessibilityRole="checkbox"
-          accessibilityState={{checked: useByproducts}}
-          style={[styles.totalsOption, useByproducts && styles.totalsOptionActive]}
-          onPress={() => onUseByproductsChange(!useByproducts)}>
-          <Text style={[styles.totalsOptionText, useByproducts && styles.totalsOptionTextActive]}>
-            {useByproducts ? '✓ ' : ''}Use byproducts
-          </Text>
-        </TouchableOpacity>
-      </View>
-      <View style={styles.exportActions}>
-        <TouchableOpacity
-          {...signalTarget('graph.totals.export-csv')}
-          style={styles.exportBtn}
-          onPress={onExportTotals}>
-          <Text style={styles.exportBtnText}>Export resources CSV</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          {...signalTarget('graph.totals.export-png')}
-          style={[styles.exportBtn, exportingTree && styles.exportBtnDisabled]}
-          disabled={exportingTree}
-          onPress={onExportTree}>
-          <Text style={styles.exportBtnText}>{exportingTree ? 'Rendering…' : 'Export HQ tree PNG'}</Text>
-        </TouchableOpacity>
-      </View>
-      {exportMessage && <Text style={[styles.exportMessage, noSelect]}>{exportMessage}</Text>}
-      <ScrollView style={styles.totalsScroll} contentContainerStyle={styles.totalsContent}>
-        <TreeTotalsSection
-          title={useByproducts ? 'Inputs still needed' : 'Inputs'}
-          totals={totals.inputs}
-          onPress={total => onIngredientTap(total, 'input')}
-        />
-        {useByproducts && (
-          <TreeTotalsSection
-            title="Byproducts used"
-            totals={totals.byproductCredits}
-            onPress={total => onIngredientTap(total, 'input')}
-          />
-        )}
-        <TreeTotalsSection
-          title={useByproducts ? 'Byproducts remaining' : 'Byproducts'}
-          totals={totals.byproducts}
-          onPress={total => onOpenItem(total.key)}
-        />
-      </ScrollView>
-    </View>
-  );
-}
-
-function TreeTotalsSection({
-  title,
-  totals,
-  onPress,
-}: {
-  title: string;
-  totals: TreeTotal[];
-  onPress: (total: TreeTotal) => void;
-}) {
-  const data = useData();
-  return (
-    <View style={styles.totalsSection}>
-      <Text style={[styles.totalsSectionTitle, noSelect]}>{title}</Text>
-      {totals.length === 0 ? (
-        <Text style={[styles.totalsEmpty, noSelect]}>None</Text>
-      ) : (
-        totals.map(total => {
-          const item = data.itemsByKey.get(total.key);
-          return (
-            <TouchableOpacity
-              {...signalTarget('graph.totals.item.open')}
-              key={`${total.key}:${total.tag ?? ''}`}
-              style={styles.totalRow}
-              accessibilityRole="button"
-              onPress={() => onPress(total)}>
-              <ItemIcon item={item} itemKey={total.key} size={16} />
-              <Text style={[styles.totalName, noSelect]} numberOfLines={1}>
-                {displayIngredientName(
-                  item?.n ?? total.key,
-                  total.tag,
-                  data.descriptor.minecraftVersion,
-                )}
-              </Text>
-              <Text style={[styles.totalAmount, noSelect]}>
-                {formatIngredientQuantity(total.key, total.amount)}
-              </Text>
-            </TouchableOpacity>
-          );
-        })
-      )}
-    </View>
-  );
-}
-
-function useNodeActionHandlers(
-  onPress: () => void,
-  onActions: (pointer?: NodeActionPointer) => void,
-) {
-  const longPressedRef = useRef(false);
-  const press = () => {
-    if (longPressedRef.current) {
-      longPressedRef.current = false;
-      return;
-    }
-    onPress();
-  };
-  const longPress = (event: GestureResponderEvent) => {
-    longPressedRef.current = true;
-    onActions(nodeActionPointer(event));
-  };
-  const contextMenuProps =
-    Platform.OS === 'web'
-      ? ({
-          onContextMenu: (event: NodeActionEvent) => {
-            event.preventDefault?.();
-            event.stopPropagation?.();
-            onActions(nodeActionPointer(event));
-          },
-        } as object)
-      : {};
-  return {press, longPress, contextMenuProps};
-}
-
-const LowDetailItemIcon = React.memo(function LowDetailItemIcon({
-  itemKey,
-  size,
-}: {
-  itemKey: string;
-  size: number;
-}) {
-  return <ItemIcon itemKey={itemKey} size={size} />;
-});
-
-const LowDetailNodeView = React.memo(function LowDetailNodeView({
-  x,
-  y,
-  w,
-  h,
-  node,
-  expanded,
-  onTap,
-  onActions,
-}: {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  node: ItemTreeNode;
-  expanded: boolean;
-  onTap: (node: ItemTreeNode) => void;
-  onActions: (node: ItemTreeNode, pointer?: NodeActionPointer) => void;
-}) {
-  const handleTap = useCallback(() => onTap(node), [node, onTap]);
-  const handleActions = useCallback(
-    (pointer?: NodeActionPointer) => onActions(node, pointer),
-    [node, onActions],
-  );
-  const handlers = useNodeActionHandlers(handleTap, handleActions);
-  // The layout box is 172 by 58 for an item, which at this zoom is a wide empty rectangle with a
-  // small icon adrift in it. A square chip on the same centre keeps the edges meeting where they
-  // did, and the icon fills it rather than floating inside it.
-  const chip = Math.max(16, Math.min(w, h));
-  return (
-    <Pressable
-      {...handlers.contextMenuProps}
-      accessibilityRole="button"
-      accessibilityLabel="Recipe graph node; zoom in for details"
-      onPress={handlers.press}
-      onLongPress={handlers.longPress}
-      delayLongPress={450}
-      style={[
-        styles.lowDetailNode,
-        expanded && styles.lowDetailSourceNode,
-        node.id === 'root' && styles.lowDetailRootNode,
-        {
-          left: x + (w - chip) / 2,
-          top: y + (h - chip) / 2,
-          width: chip,
-          height: chip,
-        },
-      ]}
-    >
-      <LowDetailItemIcon itemKey={node.key} size={chip} />
-    </Pressable>
-  );
-});
-
-
-/**
- * Memoized: panning sets a new transform on every frame, which re-renders the graph, and without
- * this every visible node re-rendered with it -- recipe previews, item chips and all. That cost is
- * per frame rather than per tree, which is why a sixteen-node tree panned as badly as a large one.
- * Every callback prop is node-taking so the parent can pass one stable function; an inline closure
- * here is a new prop each frame and a memo cannot see past it.
- */
-const CompactItemNodeView = React.memo(function CompactItemNodeView({
-  x,
-  y,
-  node,
-  radialTap,
-  requiredAmount,
-  byproductCoverage,
-  isRoot,
-  selectable,
-  terminal,
-  terminalLabel,
-  radial = false,
-  radialRoot = false,
-  branchLabel = false,
-  showLabel,
-  showAmounts,
-  collapsedBranch,
-  deferredDuplicate,
-  rootActions,
-  onChangeRecipe,
-  onTap,
-  onActions,
-}: {
-  x: number;
-  y: number;
-  node: ItemTreeNode;
-  requiredAmount: number | null;
-  byproductCoverage?: NodeByproductCoverage;
-  isRoot: boolean;
-  selectable: boolean;
-  terminal: boolean;
-  terminalLabel: string;
-  radial?: boolean;
-  radialRoot?: boolean;
-  branchLabel?: boolean;
-  showLabel: boolean;
-  showAmounts: boolean;
-  /** Not expanded, but a remembered recipe means there is a tree folded under it. */
-  collapsedBranch: boolean;
-  deferredDuplicate: boolean;
-  rootActions?: RootNodeActionProps;
-  onChangeRecipe?: () => void;
-  /** True for a radial collapsed ingredient, which taps straight through to expanding. */
-  radialTap?: boolean;
-  /** Node-taking, so the parent passes one stable function rather than a closure per render. */
-  onTap: (node: ItemTreeNode, radial?: boolean) => void;
-  onActions: (node: ItemTreeNode, pointer?: NodeActionPointer) => void;
-}) {
-  const data = useData();
-  const item = data.itemsByKey.get(node.key);
-  const name = displayIngredientName(
-    item?.n ?? node.key,
-    node.tag,
-    data.descriptor.minecraftVersion,
-  );
-  const amount = formatIngredientQuantity(
-    node.key,
-    byproductCoverage?.remainingAmount ?? requiredAmount,
-  );
-  const countBadgeText = byproductCoverage?.remainingAmount === 0 ? '✓' : amount;
-  const showCountBadge = countBadgeText === '✓' || showAmounts;
-  const byproductLabel = byproductCoverage
-    ? byproductCoverage.remainingAmount === 0
-      ? `completed by byproduct ${formatIngredientQuantity(node.key, byproductCoverage.creditedAmount)}`
-      : `${formatIngredientQuantity(node.key, byproductCoverage.creditedAmount)} supplied by byproduct, ${formatIngredientQuantity(node.key, byproductCoverage.remainingAmount)} still needed`
-    : null;
-  const pendingTapRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (pendingTapRef.current) clearTimeout(pendingTapRef.current);
-    },
-    [],
-  );
-  const clearPendingTap = () => {
-    if (!pendingTapRef.current) return;
-    clearTimeout(pendingTapRef.current);
-    pendingTapRef.current = null;
-  };
-  const handleTap = () => {
-    if (!selectable || node.loading) return;
-    if (!onChangeRecipe) {
-      onTap(node, radialTap);
-      return;
-    }
-    if (pendingTapRef.current) {
-      clearPendingTap();
-      onChangeRecipe();
-      return;
-    }
-    pendingTapRef.current = setTimeout(() => {
-      pendingTapRef.current = null;
-      onTap(node, radialTap);
-    }, 280);
-  };
-  const handlers = useNodeActionHandlers(handleTap, pointer => {
-    clearPendingTap();
-    onActions(node, pointer);
-  });
-  return (
-    <>
-      <Pressable
-      {...signalTarget(`graph.node.expand.${nodeDepthBucket(node)}`)}
-      {...handlers.contextMenuProps}
-      accessibilityRole={selectable ? 'button' : undefined}
-      accessibilityLabel={`${name}, quantity ${formatIngredientQuantity(node.key, requiredAmount)}${terminal ? `, ${terminalLabel}` : ''}${deferredDuplicate ? ', recipe expanded elsewhere, tap to move expansion here' : ''}${byproductLabel ? `, ${byproductLabel}` : ''}${node.nonConsumed ? ', tool or catalyst' : ''}${node.consumptionProbability !== undefined ? `, ${node.consumptionProbability == null ? 'unknown' : `${String(Math.round(node.consumptionProbability * 10_000) / 100)} percent`} consume chance` : ''}${node.productionProbability !== undefined ? `, ${node.productionProbability == null ? 'unknown' : `${String(Math.round(node.productionProbability * 10_000) / 100)} percent`} produce chance` : ''}${isRoot ? ', open amount and recipe controls' : selectable && !deferredDuplicate ? byproductCoverage?.remainingAmount === 0 ? ', navigate to producing recipe' : ', choose source' : ''}${onChangeRecipe ? ', double tap to change recipe' : ''}, long press or right click for node options`}
-      disabled={!selectable || node.loading}
-      focusable
-      onPress={handlers.press}
-      onLongPress={handlers.longPress}
-      delayLongPress={450}
-      style={[
-        radial ? styles.radialItemNode : styles.compactItemNode,
-        branchLabel && styles.compactBranchNode,
-        {left: x, top: y},
-        node.retentionMode === 'durability'
-          ? styles.nodeDurabilityTool
-          : node.nonConsumed && styles.nodeReusableItem,
-        isRecursiveItemNode(node) && styles.nodeCyclic,
-        terminal && !isRecursiveItemNode(node) && styles.nodeTerminal,
-        node.loading && styles.nodeLoading,
-        byproductCoverage?.remainingAmount === 0 && styles.nodeByproductComplete,
-        byproductCoverage &&
-          byproductCoverage.remainingAmount > 0 &&
-          styles.nodeByproductPartial,
-        collapsedBranch && styles.nodeCollapsedBranch,
-        deferredDuplicate && styles.nodeDeferredRecipe,
-        isRoot && !radialRoot && styles.compactRootNode,
-        radialRoot && styles.radialRootNode,
-      ]}>
-      {isRoot && (
-        <View
-          pointerEvents="none"
-          style={[
-            radialRoot ? styles.radialRootDiamond : styles.compactRootDiamond,
-            rootActions && styles.rootDiamondSelected,
-          ]}
+      {opening && (
+        <TreeOpeningCard
+          opened={opening}
+          pack={treeOpeningPack}
+          itemKey={graphRootKey}
+          itemName={rootName}
+          interfaceZoom={interfaceZoom}
+          onReady={showOpenedTree}
+          onClose={onClose}
         />
       )}
-      <ItemIcon
-        item={item}
-        itemKey={node.key}
-        size={radialRoot ? RADIAL_ROOT_ITEM_ICON_SIZE : 32}
-      />
-      {showCountBadge && (
-        <View
-          style={[
-            styles.compactCountBadge,
-            isRoot && !radialRoot && styles.compactRootCountBadge,
-            radialRoot && styles.radialRootCountBadge,
-            byproductCoverage && styles.compactByproductCountBadge,
-          ]}>
-          <Text
-            style={[
-              styles.compactCountText,
-              byproductCoverage && styles.compactByproductCountText,
-              noSelect,
-            ]}>
-            {countBadgeText}
-          </Text>
-        </View>
-      )}
-      {showLabel && (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.compactBranchLabel,
-            isRoot && !radialRoot && styles.compactRootBranchLabel,
-            radialRoot && styles.radialRootBranchLabel,
-          ]}>
-          <Text style={[styles.compactBranchLabelText, noSelect]} numberOfLines={1}>
-            {name}
-          </Text>
-        </View>
-      )}
-      </Pressable>
-      {isRoot && rootActions && (
-        <AttachedRootActions
-          actions={rootActions}
-          nodeX={x}
-          nodeY={y}
-          nodeWidth={radialRoot ? RADIAL_ROOT_SIZE : COMPACT_ROOT_SIZE}
-          nodeHeight={radialRoot ? RADIAL_ROOT_SIZE : COMPACT_ROOT_SIZE}
-          buttonWidth={ROOT_ATTACHED_ACTIONS_WIDTH}
-        />
-      )}
-    </>
-  );
-});
-
-/**
- * Memoized: panning sets a new transform on every frame, which re-renders the graph, and without
- * this every visible node re-rendered with it -- recipe previews, item chips and all. That cost is
- * per frame rather than per tree, which is why a sixteen-node tree panned as badly as a large one.
- * Every callback prop is node-taking so the parent can pass one stable function; an inline closure
- * here is a new prop each frame and a memo cannot see past it.
- */
-const ItemNodeView = React.memo(function ItemNodeView({
-  x,
-  y,
-  node,
-  requiredAmount,
-  byproductCoverage,
-  isRoot,
-  expandable,
-  collapsedBranch,
-  deferredDuplicate,
-  terminalLabel,
-  showAmounts,
-  rootActions,
-  onTap,
-  onInfo,
-  onActions,
-}: {
-  x: number;
-  y: number;
-  node: ItemTreeNode;
-  requiredAmount: number | null;
-  byproductCoverage?: NodeByproductCoverage;
-  isRoot: boolean;
-  expandable: boolean;
-  /** Not expanded, but a remembered recipe means there is a tree folded under it. */
-  collapsedBranch: boolean;
-  deferredDuplicate: boolean;
-  terminalLabel: string;
-  showAmounts: boolean;
-  rootActions?: RootNodeActionProps;
-  /** Node-taking, so the parent passes one stable function rather than a closure per render. */
-  onTap: (node: ItemTreeNode) => void;
-  onInfo: (node: ItemTreeNode) => void;
-  onActions: (node: ItemTreeNode, pointer?: NodeActionPointer) => void;
-}) {
-  const data = useData();
-  const item = data.itemsByKey.get(node.key);
-  const name = displayIngredientName(
-    item?.n ?? node.key,
-    node.tag,
-    data.descriptor.minecraftVersion,
-  );
-  const glyph =
-    node.loading
-      ? '…'
-      : byproductCoverage?.remainingAmount === 0
-        ? '↗'
-        : deferredDuplicate
-          ? '⇥'
-          : expandable
-          ? '▸'
-          : '·';
-  const byproductText = byproductCoverage
-    ? !showAmounts
-      ? byproductCoverage.remainingAmount === 0
-        ? '  ✓ byproduct'
-        : '  byproduct'
-      : byproductCoverage.remainingAmount === 0
-        ? `  ✓ ${formatIngredientQuantity(node.key, byproductCoverage.creditedAmount)} byproduct`
-        : `  ${formatIngredientQuantity(node.key, byproductCoverage.remainingAmount)} needed · ${formatIngredientQuantity(node.key, byproductCoverage.creditedAmount)} byproduct`
-    : '';
-  const handleTap = useCallback(() => onTap(node), [node, onTap]);
-  const handleActions = useCallback(
-    (pointer?: NodeActionPointer) => onActions(node, pointer),
-    [node, onActions],
-  );
-  const handleInfo = useCallback(() => onInfo(node), [node, onInfo]);
-  const handlers = useNodeActionHandlers(handleTap, handleActions);
-  return (
-    <>
-      <Pressable
-      {...signalTarget(`graph.node.expand.${nodeDepthBucket(node)}`)}
-      {...handlers.contextMenuProps}
-      onPress={handlers.press}
-      onLongPress={handlers.longPress}
-      delayLongPress={450}
-      accessibilityRole="button"
-      accessibilityLabel={`${name}, quantity ${formatIngredientQuantity(node.key, requiredAmount)}${!expandable ? `, ${terminalLabel}` : ''}${deferredDuplicate ? ', recipe expanded elsewhere, tap to move expansion here' : ''}${node.productionProbability !== undefined ? `, ${node.productionProbability == null ? 'unknown' : `${String(Math.round(node.productionProbability * 10_000) / 100)} percent`} produce chance` : ''}${isRoot ? ', open amount and recipe controls' : byproductCoverage ? byproductCoverage.remainingAmount === 0 ? ', completed by byproduct, navigate to producing recipe' : `, partially completed by byproduct, ${formatIngredientQuantity(node.key, byproductCoverage.remainingAmount)} still needed, choose source` : expandable && !deferredDuplicate ? ', choose source' : ''}`}
-      style={[
-        styles.itemNode,
-        {left: x, top: y, width: ITEM_W, height: ITEM_H},
-        node.retentionMode === 'durability'
-          ? styles.nodeDurabilityTool
-          : node.nonConsumed && styles.nodeReusableItem,
-        isRecursiveItemNode(node) && styles.nodeCyclic,
-        !expandable && !isRecursiveItemNode(node) && styles.nodeTerminal,
-        byproductCoverage?.remainingAmount === 0 && styles.nodeByproductComplete,
-        byproductCoverage &&
-          byproductCoverage.remainingAmount > 0 &&
-          styles.nodeByproductPartial,
-        collapsedBranch && styles.nodeCollapsedBranch,
-        deferredDuplicate && styles.nodeDeferredRecipe,
-        isRoot && styles.nodeRoot,
-        isRoot && rootActions && styles.rootNodeSelected,
-      ]}>
-      {isRoot ? (
-        <View style={styles.rootItemIconFrame}>
-          <ItemIcon item={item} itemKey={node.key} size={32} />
-        </View>
-      ) : (
-        <ItemIcon item={item} itemKey={node.key} size={32} />
-      )}
-      <View style={{flex: 1, marginLeft: 7}}>
-        <Text style={[styles.itemNodeName, noSelect]} numberOfLines={2}>
-          {name}
-        </Text>
-        <Text style={[styles.itemNodeSub, noSelect]} numberOfLines={1}>
-          {glyph}
-          {showAmounts && shouldShowIngredientQuantity(node.key, requiredAmount)
-            ? `  ${formatIngredientQuantity(node.key, requiredAmount)}`
-            : ''}
-          {isRecursiveItemNode(node) ? '  ↻' : ''}
-          {node.retentionMode === 'durability'
-            ? `  tool · ${String(node.retentionUses ?? '?')} uses`
-            : node.nonConsumed
-              ? '  tool/catalyst'
-              : ''}
-          {node.consumptionProbability !== undefined
-            ? `  ${node.consumptionProbability == null ? '?' : `${String(Math.round(node.consumptionProbability * 10_000) / 100)}%`} consume`
-            : ''}
-          {node.productionProbability !== undefined
-            ? `  ${node.productionProbability == null ? '?' : `${String(Math.round(node.productionProbability * 10_000) / 100)}%`} produce`
-            : ''}
-          {byproductText}
-        </Text>
-      </View>
-      <TouchableOpacity
-        {...signalTarget(`graph.node.info.${nodeDepthBucket(node)}`)}
-        onPress={handleInfo}
-        style={styles.infoBtn}
-        hitSlop={6}>
-        <Text style={[styles.smallBtnText, noSelect]}>ⓘ</Text>
-      </TouchableOpacity>
-      </Pressable>
-      {isRoot && rootActions && (
-        <AttachedRootActions
-          actions={rootActions}
-          nodeX={x}
-          nodeY={y}
-          nodeWidth={ITEM_W}
-          nodeHeight={ITEM_H}
-          buttonWidth={ITEM_W}
-        />
-      )}
-    </>
-  );
-});
-
-/** Expanded item: one node with the item + amount in the header and the source below. */
-/**
- * Memoized: panning sets a new transform on every frame, which re-renders the graph, and without
- * this every visible node re-rendered with it -- recipe previews, item chips and all. That cost is
- * per frame rather than per tree, which is why a sixteen-node tree panned as badly as a large one.
- * Every callback prop is node-taking so the parent can pass one stable function; an inline closure
- * here is a new prop each frame and a memo cannot see past it.
- */
-const SourceNodeView = React.memo(function SourceNodeView({
-  x,
-  y,
-  w,
-  h,
-  item,
-  requiredAmount,
-  byproductCoverage,
-  source,
-  isRoot,
-  radialRoot,
-  focused,
-  animateMobs,
-  showAmounts,
-  rootActions,
-  canSwap,
-  onCollapse,
-  onSwap,
-  onInfo,
-  onActions,
-}: {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  item: ItemTreeNode;
-  requiredAmount: number | null;
-  byproductCoverage?: NodeByproductCoverage;
-  source: SourceTreeNode;
-  isRoot: boolean;
-  radialRoot: boolean;
-  focused: boolean;
-  animateMobs: boolean;
-  showAmounts: boolean;
-  rootActions?: RootNodeActionProps;
-  canSwap: boolean;
-  /** Node-taking, so the parent passes one stable function rather than a closure per render. */
-  onCollapse: (node: ItemTreeNode) => void;
-  onSwap: (node: ItemTreeNode) => void;
-  onInfo: (node: ItemTreeNode) => void;
-  onActions: (node: ItemTreeNode, pointer?: NodeActionPointer) => void;
-}) {
-  const data = useData();
-  const catalogItem = data.itemsByKey.get(item.key);
-  const concreteName = catalogItem?.n ?? item.key;
-  const logicalName = displayIngredientName(
-    concreteName,
-    item.tag,
-    data.descriptor.minecraftVersion,
-  );
-  const name =
-    item.tag && logicalName !== concreteName
-      ? `${logicalName} · ${concreteName}`
-      : concreteName;
-  const amountText = formatIngredientQuantity(item.key, requiredAmount);
-  const context =
-    source.kind === 'recipe'
-      ? source.direction === 'outputs'
-        ? `Usage · ${source.catTitle ?? 'Recipe'}`
-        : source.catTitle
-      : source.kind === 'mob'
-        ? 'Mob drop'
-        : 'Mining';
-  const category = source.ref ? data.categories[source.ref[0]] : undefined;
-  const machineEstimate =
-    source.kind === 'recipe' && source.recipe && item.productionPlan
-      ? estimateParallelMachines(
-          source.recipe,
-          item.key,
-          category?.id,
-          item.productionPlan,
-        )
-      : null;
-  const machineKey = category?.catalysts[0];
-  const emcTransmutation =
-    source.kind === 'recipe' && source.recipe
-      ? projecteEmcTransmutation(source.recipe)
-      : null;
-  const machineName = machineKey
-    ? data.itemsByKey.get(machineKey)?.n ?? machineKey
-    : 'machine';
-  const showEmcRecipe = isEmcTransmutationSource(source);
-  const sourceCardWidth =
-    isRoot && rootActions ? w - ROOT_SOURCE_ACTIONS_WIDTH : w;
-  const headerCopy = (
-    <View style={styles.sourceHeaderCopy}>
-      <View style={styles.sourceHeaderPrimaryRow}>
-        <Text style={[styles.sourceHeaderName, noSelect]} numberOfLines={1}>
-          {name}
-        </Text>
-        {showAmounts && (
-          <Text style={[styles.sourceHeaderAmount, noSelect]} numberOfLines={1}>
-            {' '}{amountText}
-          </Text>
-        )}
-        {byproductCoverage && (
-          <Text style={[styles.sourceHeaderByproduct, noSelect]} numberOfLines={1}>
-            {' · '}
-            {showAmounts
-              ? `${formatIngredientQuantity(item.key, byproductCoverage.creditedAmount)} byproduct`
-              : 'byproduct'}
-          </Text>
-        )}
-        {showAmounts && machineEstimate && (
-          <Text style={[styles.sourceHeaderParallel, noSelect]} numberOfLines={1}>
-            {' · '}
-            {machineEstimate.machines}× {machineName}
-          </Text>
-        )}
-      </View>
-      {context && (
-        <Text style={[styles.sourceHeaderContext, noSelect]} numberOfLines={1}>
-          {context}
-        </Text>
-      )}
     </View>
-  );
-  const handleCollapse = useCallback(() => onCollapse(item), [item, onCollapse]);
-  const handleActions = useCallback(
-    (pointer?: NodeActionPointer) => onActions(item, pointer),
-    [item, onActions],
-  );
-  const handleSwap = useCallback(() => onSwap(item), [item, onSwap]);
-  const handleInfo = useCallback(() => onInfo(item), [item, onInfo]);
-  const handlers = useNodeActionHandlers(handleCollapse, handleActions);
-
-  return (
-    <Pressable
-      {...(isRoot ? signalTarget('graph.root-actions.toggle-expanded') : {})}
-      {...handlers.contextMenuProps}
-      accessibilityRole={isRoot ? 'button' : undefined}
-      accessibilityLabel={
-        isRoot
-          ? `${rootActions ? 'Close' : 'Open'} amount and recipe controls for ${name}`
-          : undefined
-      }
-      onPress={isRoot ? handlers.press : undefined}
-      onLongPress={handlers.longPress}
-      delayLongPress={450}
-      style={[
-        styles.sourceNode,
-        {left: x, top: y, width: sourceCardWidth, height: h},
-        item.retentionMode === 'durability'
-          ? styles.nodeDurabilityTool
-          : item.nonConsumed && styles.nodeReusableItem,
-        isRecursiveItemNode(item) && styles.nodeCyclic,
-        source.inputs.length === 0 && !isRecursiveItemNode(item) && styles.nodeTerminal,
-        byproductCoverage?.remainingAmount === 0 && styles.nodeByproductComplete,
-        byproductCoverage &&
-          byproductCoverage.remainingAmount > 0 &&
-          styles.nodeByproductPartial,
-        focused && styles.nodeByproductTarget,
-        isRoot && !radialRoot && styles.nodeRoot,
-        radialRoot && styles.radialExpandedRootNode,
-        isRoot && rootActions &&
-          (radialRoot ? styles.radialRootSelected : styles.rootNodeSelected),
-      ]}>
-      <Pressable
-        {...signalTarget(`graph.node.collapse.${nodeDepthBucket(item)}`)}
-        pointerEvents={isRoot ? 'box-none' : 'auto'}
-        accessibilityRole={isRoot ? undefined : 'button'}
-        onPress={isRoot ? undefined : handlers.press}
-        onLongPress={isRoot ? undefined : handlers.longPress}
-        delayLongPress={450}
-        // The strip is SOURCE_HEADER tall, well under a finger's worth, and it is the only way to
-        // collapse an expanded recipe. Extending the touch area leaves the layout alone, and the
-        // swap and info buttons inside it keep their own taps.
-        hitSlop={Platform.OS === 'web' ? undefined : {top: 8, bottom: 10, left: 8, right: 8}}
-        style={styles.sourceHeader}>
-        {isRoot ? (
-          <View style={styles.rootSourceIconFrame}>
-            <ItemIcon item={catalogItem} itemKey={item.key} size={16} />
-          </View>
-        ) : (
-          <ItemIcon item={catalogItem} itemKey={item.key} size={16} />
-        )}
-        {headerCopy}
-        {canSwap && (
-          <TouchableOpacity
-            {...signalTarget(`graph.node.swap.${nodeDepthBucket(item)}`)}
-            onPress={handleSwap}
-            hitSlop={6}
-            style={styles.headerBtn}>
-            <Text style={[styles.smallBtnText, noSelect]}>⇄</Text>
-          </TouchableOpacity>
-        )}
-        <TouchableOpacity
-          {...signalTarget(`graph.node.info.${nodeDepthBucket(item)}`)}
-          onPress={handleInfo}
-          hitSlop={6}
-          style={styles.headerBtn}>
-          <Text style={[styles.smallBtnText, noSelect]}>ⓘ</Text>
-        </TouchableOpacity>
-        <DisclosureChevron expanded color={theme.textDim} size={14} />
-      </Pressable>
-
-      {source.kind === 'recipe' && source.recipe?.structure && (
-        <MultiblockPreview
-          compact
-          structure={source.recipe.structure}
-          availableWidth={SOURCE_STRUCTURE_PREVIEW_WIDTH}
-        />
-      )}
-      {showEmcRecipe && source.recipe && (
-        <View
-          accessible
-          accessibilityLabel={`${source.catTitle}: EMC converts into ${name}`}
-          style={styles.emcRecipePreview}>
-          <View style={styles.emcRecipeFlow}>
-            {materialInputSummary(source.recipe).map(input => (
-              <ItemChip
-                key={`emc-input-${input.key}`}
-                itemKey={input.key}
-                amount={input.amount}
-                variableAmount={input.variableAmount}
-                variants={input.variants}
-                tag={input.tag}
-                probability={input.probability}
-                probabilityRole="consume"
-                interactive={false}
-              />
-            ))}
-            <Text style={[styles.emcRecipeArrow, noSelect]}>→</Text>
-            {slotSummary(source.recipe.out).map(output => (
-              <ItemChip
-                key={`emc-output-${output.key}`}
-                itemKey={output.key}
-                amount={output.amount}
-                variableAmount={output.variableAmount}
-                variants={output.variants}
-                tag={output.tag}
-                probability={output.probability}
-                probabilityRole="produce"
-                highlight
-                interactive={false}
-              />
-            ))}
-          </View>
-        </View>
-      )}
-      {source.kind === 'recipe' &&
-        !showEmcRecipe &&
-        !source.recipe?.structure &&
-        source.recipe?.img &&
-        source.dir && (
-          <RecipePreviewImage
-            uri={data.imageUrl(recipeImagePath(source.dir, source.recipe.img))!}
-            backgroundUri={
-              source.recipe.bg
-                ? data.imageUrl(recipeImagePath(source.dir, source.recipe.bg))
-                : undefined
-            }
-            context={source.recipe.id ?? `${source.dir} graph recipe`}
-            style={[
-              {
-                width: recipeImageDisplay(source.recipe).w,
-                height: recipeImageDisplay(source.recipe).h,
-                alignSelf: 'center' as const,
-              },
-              pixelated as object,
-            ]}
-            resizeMode="contain"
-          />
-        )}
-      {source.kind === 'recipe' &&
-        source.recipe &&
-        !showEmcRecipe &&
-        !source.recipe.structure &&
-        emcTransmutation && (
-          <ProjecteEmcPreview {...emcTransmutation} />
-        )}
-      {source.kind === 'recipe' &&
-        source.recipe &&
-        !source.recipe.structure &&
-        !emcTransmutation &&
-        (!source.recipe.img || !source.dir) && (
-          <Text style={[styles.dropStat, noSelect]}>
-            Structured recipe · layout preview unavailable
-          </Text>
-        )}
-      {source.kind === 'mob' && source.mob && (
-        <View style={styles.dropRow}>
-          <MobSprite mob={source.mob} size={56} animate={animateMobs} />
-          <View style={{flex: 1, marginLeft: 6}}>
-            <Text style={[styles.dropName, noSelect]} numberOfLines={1}>
-              {source.mob.n}
-            </Text>
-            {source.stat && (
-              <Text style={[styles.dropStat, noSelect]}>{formatDropStat(source.stat)}</Text>
-            )}
-          </View>
-        </View>
-      )}
-      {source.kind === 'block' && source.blockKey && (
-        <View style={styles.dropRow}>
-          <ItemIcon itemKey={source.blockKey} size={32} />
-          <View style={{flex: 1, marginLeft: 8}}>
-            <Text style={[styles.dropName, noSelect]} numberOfLines={1}>
-              {data.itemsByKey.get(source.blockKey)?.n ?? source.blockKey}
-            </Text>
-            {source.stat && (
-              <Text style={[styles.dropStat, noSelect]}>{formatDropStat(source.stat)}</Text>
-            )}
-          </View>
-        </View>
-      )}
-      {isRoot && rootActions && (
-        <>
-          <View
-            style={[
-              styles.rootSourceAmountStepper,
-              {top: Math.max(0, (h - ROOT_AMOUNT_STEPPER_HEIGHT) / 2)},
-            ]}>
-            <RootAmountStepper {...rootActions} />
-          </View>
-          <View style={styles.rootSourceActionButtons}>
-            <RootActionButtons {...rootActions} />
-          </View>
-        </>
-      )}
-    </Pressable>
-  );
-});
-
-function CtrlBtn({
-  label,
-  accessibilityLabel,
-  metricsId,
-  active = false,
-  expanded,
-  onPress,
-}: {
-  label: string;
-  accessibilityLabel?: string;
-  metricsId: string;
-  active?: boolean;
-  expanded?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <TouchableOpacity
-      {...signalTarget(metricsId)}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{selected: active}}
-      style={[styles.ctrlBtn, active && styles.ctrlBtnActive]}
-      onPress={onPress}>
-      <View style={styles.ctrlBtnContent}>
-        <Text style={[styles.ctrlBtnText, active && styles.ctrlBtnTextActive]}>{label}</Text>
-        {expanded !== undefined && (
-          <DisclosureChevron
-            expanded={expanded}
-            color={active ? theme.accent : theme.text}
-            size={13}
-          />
-        )}
-      </View>
-    </TouchableOpacity>
   );
 }
 
@@ -6073,385 +3968,14 @@ const styles = StyleSheet.create({
   canvas: {flex: 1, overflow: 'hidden', backgroundColor: theme.bg},
   anchor: {position: 'absolute', left: 0, top: 0, width: 0, height: 0},
   nativeAnchor: {width: 1, height: 1},
-  lowDetailNode: {
-    position: 'absolute',
-    minWidth: 16,
-    minHeight: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: theme.borderLight,
-    borderRadius: 8,
-    backgroundColor: theme.panel,
-    opacity: 0.78,
-  },
-  lowDetailSourceNode: {
-    borderColor: theme.accent,
-    backgroundColor: theme.panelAlt,
-  },
-  lowDetailRootNode: {
-    borderColor: theme.radialRoot,
-    borderWidth: 4,
-    opacity: 1,
-  },
-  nodeActionSectionLabel: {
-    color: theme.accent,
-    fontSize: 11,
-    fontWeight: '700',
-  },
   edge: {position: 'absolute', backgroundColor: theme.borderLight},
   byproductSupplyEdge: {
     position: 'absolute',
     borderTopWidth: 2,
     borderTopColor: theme.accentAlt,
     borderStyle: 'dotted',
-    opacity: 0.9,
+    opacity: 0.55,
   },
-  itemNode: {
-    position: 'absolute',
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.panel,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 9,
-    paddingHorizontal: 8,
-  },
-  compactItemNode: {
-    position: 'absolute',
-    width: COMPACT_ITEM_SIZE,
-    height: COMPACT_ITEM_SIZE,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.panel,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 9,
-  },
-  compactBranchNode: {
-    borderColor: theme.accent,
-    borderWidth: 2,
-    borderRadius: COMPACT_ITEM_SIZE / 2,
-  },
-  compactRootNode: {
-    width: COMPACT_ROOT_SIZE,
-    height: COMPACT_ROOT_SIZE,
-    borderWidth: 0,
-    borderRadius: 0,
-    backgroundColor: 'transparent',
-  },
-  radialRootNode: {
-    width: RADIAL_ROOT_SIZE,
-    height: RADIAL_ROOT_SIZE,
-    borderWidth: 0,
-    borderRadius: 0,
-    backgroundColor: 'transparent',
-  },
-  radialRootDiamond: {
-    position: 'absolute',
-    width: RADIAL_ROOT_DIAMOND_SIZE,
-    height: RADIAL_ROOT_DIAMOND_SIZE,
-    borderRadius: 17,
-    borderColor: theme.radialRoot,
-    borderWidth: 1,
-    backgroundColor: theme.radialRootPanel,
-    transform: [{rotate: '45deg'}],
-  },
-  compactRootDiamond: {
-    position: 'absolute',
-    width: COMPACT_ROOT_DIAMOND_SIZE,
-    height: COMPACT_ROOT_DIAMOND_SIZE,
-    borderRadius: 12,
-    borderColor: theme.radialRoot,
-    borderWidth: 1,
-    backgroundColor: theme.radialRootPanel,
-    transform: [{rotate: '45deg'}],
-  },
-  radialRootBranchLabel: {
-    top: RADIAL_ROOT_SIZE + COMPACT_ROOT_LABEL_GAP,
-    left: -(COMPACT_LABEL_WIDTH - RADIAL_ROOT_SIZE) / 2,
-  },
-  compactRootBranchLabel: {
-    top: COMPACT_ROOT_SIZE + COMPACT_ROOT_LABEL_GAP,
-    left: -(COMPACT_LABEL_WIDTH - COMPACT_ROOT_SIZE) / 2,
-  },
-  compactBranchLabel: {
-    position: 'absolute',
-    top: COMPACT_ITEM_SIZE + 4,
-    left: -(COMPACT_LABEL_WIDTH - COMPACT_ITEM_SIZE) / 2,
-    width: COMPACT_LABEL_WIDTH,
-    alignItems: 'center',
-  },
-  compactBranchLabelText: {
-    color: theme.textDim,
-    fontSize: 9,
-    lineHeight: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  radialItemNode: {
-    position: 'absolute',
-    width: RADIAL_ITEM_SIZE,
-    height: RADIAL_ITEM_SIZE,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.panel,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: RADIAL_ITEM_SIZE / 2,
-  },
-  compactCountBadge: {
-    position: 'absolute',
-    right: 2,
-    bottom: 2,
-    minWidth: 19,
-    height: 16,
-    paddingHorizontal: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 5,
-    backgroundColor: 'rgba(14,17,22,0.9)',
-  },
-  compactCountText: {color: theme.text, fontSize: 9, fontWeight: '700'},
-  compactRootCountBadge: {
-    right: 8,
-    bottom: 8,
-  },
-  radialRootCountBadge: {
-    right: 18,
-    bottom: 18,
-  },
-  compactByproductCountBadge: {
-    borderColor: theme.accentAlt,
-    borderWidth: 1,
-    backgroundColor: 'rgba(24,53,88,0.96)',
-  },
-  compactByproductCountText: {color: theme.accentAlt},
-  nodeLoading: {opacity: 0.55},
-  nodeRoot: {
-    borderColor: theme.radialRoot,
-    borderWidth: 1,
-    backgroundColor: theme.radialRootPanel,
-  },
-  rootNodeSelected: {borderWidth: 2},
-  radialExpandedRootNode: {
-    backgroundColor: theme.radialRootPanel,
-    borderColor: theme.radialRoot,
-    borderWidth: 1,
-    borderRadius: 22,
-  },
-  radialRootSelected: {borderWidth: 3},
-  rootDiamondSelected: {borderWidth: 3},
-  nodeReusableItem: {
-    borderColor: theme.transfer,
-    borderStyle: 'dashed',
-    backgroundColor: '#15302f',
-  },
-  nodeDurabilityTool: {
-    borderColor: theme.warn,
-    borderStyle: 'dashed',
-    backgroundColor: '#332b17',
-  },
-  /** Has a remembered recipe but is not expanded: something is folded away under it. */
-  nodeCollapsedBranch: {
-    borderColor: theme.accent,
-    borderWidth: 2,
-    borderStyle: 'dashed',
-    backgroundColor: theme.panelAlt,
-  },
-  nodeCyclic: {borderColor: theme.warn},
-  nodeTerminal: {borderColor: theme.textDim, borderWidth: 2},
-  nodeByproductComplete: {
-    borderColor: theme.accentAlt,
-    borderWidth: 2,
-  },
-  nodeByproductPartial: {
-    borderColor: theme.accentAlt,
-    borderWidth: 2,
-    borderStyle: 'dashed',
-  },
-  nodeByproductTarget: {
-    borderColor: theme.accentAlt,
-    borderWidth: 3,
-  },
-  nodeDeferredRecipe: {
-    borderColor: theme.transfer,
-    borderWidth: 2,
-    borderStyle: 'dotted',
-  },
-  rootItemIconFrame: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rootSourceIconFrame: {
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  itemNodeName: {color: theme.text, fontSize: 11, lineHeight: 14},
-  itemNodeSub: {color: theme.textDim, fontSize: 10, marginTop: 2},
-  infoBtn: {paddingLeft: 4},
-  smallBtnText: {color: theme.textDim, fontSize: 12},
-  sourceNode: {
-    position: 'absolute',
-    backgroundColor: theme.panelAlt,
-    borderColor: theme.borderLight,
-    borderWidth: 1,
-    borderRadius: 9,
-    padding: 5,
-  },
-  sourceHeader: {
-    height: SOURCE_HEADER - 5,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: 3,
-  },
-  sourceHeaderCopy: {
-    flex: 1,
-    minWidth: 0,
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  sourceHeaderPrimaryRow: {
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  sourceHeaderName: {
-    minWidth: 0,
-    flexShrink: 1,
-    color: theme.text,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  sourceHeaderAmount: {
-    flexShrink: 0,
-    color: theme.accent,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  sourceHeaderContext: {
-    minWidth: 0,
-    color: theme.textDim,
-    fontSize: 9,
-    lineHeight: 10,
-    fontWeight: '400',
-  },
-  sourceHeaderByproduct: {
-    flexShrink: 1,
-    color: theme.accentAlt,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  sourceHeaderParallel: {
-    flexShrink: 1,
-    color: theme.warn,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  emcRecipePreview: {
-    width: SOURCE_EMC_PREVIEW_WIDTH,
-    height: SOURCE_EMC_PREVIEW_HEIGHT,
-    alignSelf: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 7,
-    backgroundColor: '#0f141b',
-  },
-  emcRecipeFlow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-  },
-  emcRecipeArrow: {color: theme.textDim, fontSize: 16, fontWeight: '700'},
-  headerBtn: {paddingHorizontal: 2},
-  dropRow: {flexDirection: 'row', alignItems: 'center', flex: 1, paddingHorizontal: 4},
-  dropName: {color: theme.text, fontSize: 12},
-  dropStat: {color: theme.textDim, fontSize: 10, marginTop: 2},
-  rootSourceAmountStepper: {
-    position: 'absolute',
-    right: -40,
-  },
-  rootSourceActionButtons: {
-    position: 'absolute',
-    left: 6,
-    right: 6,
-    bottom: 6,
-  },
-  attachedRootActions: {
-    position: 'absolute',
-    zIndex: 12,
-  },
-  attachedRootStepper: {
-    position: 'absolute',
-  },
-  attachedRootButtons: {
-    position: 'absolute',
-  },
-  rootNodeAmountRail: {
-    width: 34,
-    alignItems: 'center',
-    gap: 4,
-  },
-  rootNodeStepButton: {
-    width: 34,
-    height: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.panelAlt,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 6,
-  },
-  rootNodeStepText: {color: theme.radialRoot, fontSize: 17, fontWeight: '700'},
-  rootNodeIncreaseButton: {
-    backgroundColor: theme.radialRoot,
-    borderColor: theme.radialRoot,
-  },
-  rootNodeIncreaseText: {color: '#0b1610'},
-  rootNodeAmountInput: {
-    width: 34,
-    height: 26,
-    backgroundColor: '#0f141b',
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 7,
-    color: theme.text,
-    fontSize: 11,
-    fontWeight: '700',
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-    textAlign: 'center',
-  },
-  rootNodeActionButtons: {flex: 1, flexDirection: 'row', gap: 6},
-  rootNodeSecondaryAction: {
-    flex: 1,
-    minHeight: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderColor: theme.borderLight,
-    borderWidth: 1,
-    borderRadius: 6,
-  },
-  rootNodeSecondaryActionText: {color: theme.text, fontSize: 9, fontWeight: '800'},
-  rootNodePrimaryAction: {
-    flex: 1,
-    minHeight: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.radialRoot,
-    borderRadius: 6,
-  },
-  rootNodePrimaryActionText: {color: '#0b1610', fontSize: 9, fontWeight: '800'},
   controls: {
     // Anchored as a genuine top bar spanning the available width, not just a top-right corner
     // box -- that width is what lets the options below wrap into extra rows instead of running
@@ -6467,20 +3991,6 @@ const styles = StyleSheet.create({
     justifyContent: Platform.OS === 'web' ? 'flex-start' : 'flex-end',
     gap: 6,
   },
-  layoutFallbackNotice: {
-    position: 'absolute',
-    left: BOTTOM_NOTICE_LEFT_INSET,
-    right: CANVAS_EDGE_INSET,
-    bottom: CANVAS_EDGE_INSET,
-    maxWidth: 420,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderWidth: 1,
-    borderColor: theme.warn,
-    borderRadius: 8,
-    backgroundColor: 'rgba(23,29,38,0.96)',
-  },
-  layoutFallbackText: {color: theme.warn, fontSize: 10, lineHeight: 14},
   recipeLookupBackdrop: {
     position: 'absolute',
     top: 0,
@@ -6547,140 +4057,8 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     borderColor: theme.border,
-    backgroundColor: 'rgba(23,29,38,0.97)',
+    backgroundColor: theme.panel,
   },
-  uniqueModeNotice: {
-    position: 'absolute',
-    left: BOTTOM_NOTICE_LEFT_INSET,
-    right: CANVAS_EDGE_INSET,
-    bottom: CANVAS_EDGE_INSET,
-    zIndex: 30,
-    maxWidth: 390,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    borderWidth: 1,
-    borderColor: theme.warn,
-    borderRadius: 8,
-    backgroundColor: 'rgba(23,29,38,0.97)',
-  },
-  uniqueModeNoticeText: {
-    flex: 1,
-    color: theme.text,
-    fontSize: 10,
-    lineHeight: 14,
-  },
-  uniqueModeNoticeDismiss: {
-    minHeight: 30,
-    justifyContent: 'center',
-    paddingHorizontal: 9,
-    borderRadius: 6,
-    backgroundColor: theme.panelAlt,
-    borderColor: theme.borderLight,
-    borderWidth: 1,
-  },
-  uniqueModeNoticeDismissText: {color: theme.text, fontSize: 10, fontWeight: '800'},
-  treeImportNoticeStacked: {bottom: 76},
-  treeImportNoticeTitle: {color: theme.warn, fontWeight: '900'},
-  treeImportNoticeActions: {flexDirection: 'row', alignItems: 'center', gap: 6},
-  treeImportNoticeDetails: {
-    minHeight: 30,
-    justifyContent: 'center',
-    paddingHorizontal: 9,
-    borderRadius: 6,
-    borderColor: theme.warn,
-    borderWidth: 1,
-  },
-  treeImportNoticeDetailsText: {color: theme.warn, fontSize: 10, fontWeight: '800'},
-  totalsPanel: {
-    position: 'absolute',
-    top: 54,
-    right: 10,
-    width: 360,
-    maxWidth: '92%',
-    maxHeight: '62%',
-    backgroundColor: 'rgba(23,29,38,0.97)',
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 10,
-    overflow: 'hidden',
-  },
-  totalsTitle: {
-    color: theme.text,
-    fontSize: 14,
-    fontWeight: '700',
-    flex: 1,
-  },
-  totalsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-  },
-  totalsOption: {
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-  },
-  totalsOptionActive: {borderColor: theme.accent, backgroundColor: '#173724'},
-  totalsOptionText: {color: theme.textDim, fontSize: 10, fontWeight: '700'},
-  totalsOptionTextActive: {color: theme.accent},
-  exportActions: {
-    flexDirection: 'row',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingTop: 8,
-  },
-  exportBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 30,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 6,
-    backgroundColor: theme.panelAlt,
-    paddingHorizontal: 6,
-  },
-  exportBtnDisabled: {opacity: 0.55},
-  exportBtnText: {color: theme.text, fontSize: 10, fontWeight: '700'},
-  exportMessage: {color: theme.textDim, fontSize: 9, paddingHorizontal: 12, paddingTop: 6},
-  totalsScroll: {flexShrink: 1},
-  totalsContent: {paddingHorizontal: 12, paddingBottom: 10},
-  totalsSection: {marginTop: 10},
-  totalsSectionTitle: {
-    color: theme.textDim,
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    marginBottom: 4,
-  },
-  totalsEmpty: {color: theme.textDim, fontSize: 11, fontStyle: 'italic'},
-  totalRow: {flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 30},
-  totalName: {color: theme.text, fontSize: 11, flex: 1},
-  totalAmount: {color: theme.accent, fontSize: 11, fontWeight: '700'},
-  ctrlBtn: {
-    backgroundColor: theme.panelAlt,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 8,
-    // 44 on touch platforms is the documented minimum target; the web pointer keeps the denser
-    // 36 so the bar does not grow on the surface that never had trouble hitting it.
-    height: Platform.OS === 'web' ? 36 : 44,
-    paddingHorizontal: 10,
-    minWidth: Platform.OS === 'web' ? 40 : 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ctrlBtnActive: {borderColor: theme.accent, backgroundColor: '#173724'},
-  ctrlBtnContent: {flexDirection: 'row', alignItems: 'center', gap: 4},
-  ctrlBtnText: {color: theme.text, fontSize: 13},
-  ctrlBtnTextActive: {color: theme.accent, fontWeight: '700'},
   controlMenuBtn: {
     width: 38,
     paddingHorizontal: 0,
@@ -6707,29 +4085,8 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: theme.accent,
-    backgroundColor: 'rgba(23,29,38,0.97)',
+    backgroundColor: theme.panel,
   },
-  /** Export results used to be reported inside the totals panel, which no longer exists. */
-  exportNotice: {
-    position: 'absolute',
-    left: BOTTOM_NOTICE_LEFT_INSET,
-    right: CANVAS_EDGE_INSET,
-    bottom: CANVAS_EDGE_INSET,
-    zIndex: 25,
-    maxWidth: 420,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minHeight: Platform.OS === 'web' ? 32 : 44,
-    paddingHorizontal: 11,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: theme.borderLight,
-    backgroundColor: 'rgba(23,29,38,0.97)',
-  },
-  exportNoticeText: {color: theme.text, fontSize: 11, lineHeight: 15, flex: 1},
-  exportNoticeDismiss: {color: theme.textDim, fontSize: 12, fontWeight: '700'},
-  settingsGearIcon: {fontSize: 19, lineHeight: 22},
   focusChipText: {color: theme.text, fontSize: 12, fontWeight: '700', flexShrink: 1},
   focusChipClear: {color: theme.accent, fontSize: 11, fontWeight: '700'},
   /** Opposite corner from the fit control, which is the other persistent canvas affordance. */
@@ -6745,25 +4102,9 @@ const styles = StyleSheet.create({
     width: FIT_CONTROL_SIZE,
     paddingHorizontal: 0,
   },
+  mapControl: {position: 'absolute', bottom: CANVAS_EDGE_INSET},
   fitControlIcon: {
     fontSize: 21,
     lineHeight: 21,
   },
-  emptyWrap: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30},
-  emptyTitle: {color: theme.text, fontSize: 17, fontWeight: '700'},
-  emptyText: {
-    color: theme.textDim,
-    textAlign: 'center',
-    maxWidth: 440,
-    marginTop: 8,
-    lineHeight: 20,
-  },
-  emptyBtn: {
-    marginTop: 16,
-    backgroundColor: theme.accent,
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-  },
-  emptyBtnText: {color: '#0b2613', fontWeight: '700'},
 });

@@ -51,3 +51,19 @@ test('excludes cyclic and currently loading instances from preference propagatio
     ['root.s.0'],
   );
 });
+
+test('includes instances inside a folded branch, which the totals count as well', () => {
+  const selected = item('root.s.0', 'item|test:shared');
+  const hidden = item('root.s.1.s.0', 'item|test:shared');
+  const folded = item('root.s.1', 'item|test:casing', {
+    collapsedSource: {id: 'root.s.1.s', kind: 'recipe', inputs: [hidden]},
+  });
+  const root = item('root', 'item|test:result', {
+    source: {id: 'root.s', kind: 'recipe', inputs: [selected, folded]},
+  });
+
+  assert.deepEqual(
+    preferredSourceTargets(root, selected).map(node => node.id),
+    ['root.s.0', 'root.s.1.s.0'],
+  );
+});

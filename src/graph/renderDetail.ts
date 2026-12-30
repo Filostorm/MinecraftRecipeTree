@@ -23,3 +23,9 @@ export function shouldShowNodeAmounts(
   if (exportingTree) return true;
   return Number.isFinite(scale) && scale >= NODE_AMOUNT_LABEL_MIN_SCALE;
 }
+
+/** How much of a large tree there is to see at this zoom; crossing into another tier redraws it. */
+export function detailTierOf(scale: number): 'icons' | 'nodes' | 'amounts' {
+  if (shouldShowNodeAmounts(scale)) return 'amounts';
+  return shouldUseLowDetailGraph(scale, DENSE_GRAPH_NODE_THRESHOLD) ? 'icons' : 'nodes';
+}

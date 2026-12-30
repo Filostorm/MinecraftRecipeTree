@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {branchProgress} from './resourceOutline.ts';
 import {
+  completeResources,
   loadCompletedResources,
   persistCompletedResources,
-  countableCompleted,
   gatheredPercentage,
   resourceProgressKey,
+  subscribeCompletedResources,
   withResourcesCompleted,
 } from './resourceProgress.ts';
 
@@ -24,6 +26,11 @@ function withStorage(run) {
   } finally {
     globalThis.localStorage = previous;
   }
+}
+
+/** An item, and the things its recipe asks for. Ids stand in for keys: only places matter here. */
+function tree(id, inputs) {
+  return {id, key: `item|${id}`, ancestors: [], ...(inputs ? {source: {id: `${id}.s`, inputs}} : {})};
 }
 
 test('scopes progress to the pack and the tree it belongs to', () => {
@@ -127,7 +134,9 @@ test('a tree edit re-renders the rows it changed, not the whole checklist', () =
   // so the snapshot is read through a ref rather than closed over.
   assert.match(source, /const snapshotRef = useRef\(snapshot\);/u);
   assert.match(source, /snapshotRef\.current = snapshot;/u);
-  assert.match(source, /const nodeById = useCallback\([\s\S]{0,240}?\}, \[\]\);/u);
+  assert.match(source, /const nodeById = useCallback\([^;]{0,240}, \[\]\);/u);
+  // Reading the tree again builds every row object anew, so identity alone would never match.
+  assert.match(source, /prop === 'row' && sameOutlineRow\(left\.row, right\.row\)/u);
   // And the lookup that a tap starts has to be visible from here, not only on the canvas.
   assert.match(source, /pending \? \(\s*<ActivityIndicator/u);
 });
@@ -166,11 +175,12 @@ test('two places wanting the same item count as two, and tick apart', () => {
   // The reported bug: a ring block and a chevron block each needing eighty hieroglyphs are a
   // hundred and sixty between them. Keyed by item they were one entry, so ticking the ring block's
   // eighty struck off the chevron's as well and the list read finished at half gathered.
-  const gatherable = ['ring.s.0', 'chevron.s.0'];
-  const ringDone = new Set(['ring.s.0']);
-  assert.equal(gatheredPercentage(gatherable, ringDone), 50);
-  assert.deepEqual([...countableCompleted(gatherable, ringDone)], ['ring.s.0']);
-  assert.equal(gatheredPercentage(gatherable, new Set(gatherable)), 100);
+  const root = tree('root', [tree('ring', [tree('ring.s.0')]), tree('chevron', [tree('chevron.s.0')])]);
+  const progress = branchProgress(root, new Set(['ring.s.0']));
+  assert.deepEqual(progress.get('root'), {gathered: 1, total: 2});
+  assert.deepEqual(progress.get('ring'), {gathered: 1, total: 1});
+  assert.deepEqual(progress.get('chevron'), {gathered: 0, total: 1});
+  assert.equal(gatheredPercentage(progress.get('root')), 50);
 });
 
 test('the resources tab is mounted exactly once', () => {
@@ -211,7 +221,7 @@ test('the checklist states how many of the root it is for', () => {
   // a dependency of the publish or the tab keeps showing the figure it was opened with.
   assert.match(
     graph,
-    /rootAmount: root\?\.productionPlan\?\.amount \?\? root\?\.amount \?\? 1/u,
+    /rootAmount: root\.productionPlan\?\.amount \?\? root\.amount \?\? 1/u,
   );
   const publish = graph.slice(graph.indexOf('publishGraphTotals({'));
   assert.match(publish.slice(0, publish.indexOf(']);')), /^\s+version,$/mu);
@@ -228,14 +238,19 @@ test('ticks a whole branch in one write rather than one key at a time', () => {
 });
 
 test('a section is ticked only when its whole branch is', () => {
+  const root = tree('root', [tree('casing', [tree('plate'), tree('rod')]), tree('wire')]);
+  const casing = ticks => branchProgress(root, new Set(ticks)).get('casing');
+  assert.deepEqual(casing([]), {gathered: 0, total: 2});
+  assert.deepEqual(casing(['plate']), {gathered: 1, total: 2});
+  assert.deepEqual(casing(['plate', 'rod']), {gathered: 2, total: 2});
   const screen = readFileSync(
     new URL('../components/ResourcesScreen.tsx', import.meta.url),
     'utf8',
   );
   // Derived, not stored: unticking one child has to unsettle the section above it, and a stored
   // section tick would quietly disagree with the branch underneath.
-  assert.match(screen, /done: nodeIds\.length > 0 && ticked === nodeIds\.length/u);
-  assert.match(screen, /partial: ticked > 0 && ticked < nodeIds\.length/u);
+  assert.match(screen, /done=\{total > 0 && gathered === total\}/u);
+  assert.match(screen, /partial=\{gathered > 0 && gathered < total\}/u);
   assert.doesNotMatch(screen, /tickSpacer/u);
 });
 
@@ -243,26 +258,23 @@ test('counts progress per gatherable thing, and folding a branch does not change
   // The bug this replaces: progress was measured against the flat totals, where a folded branch
   // appears as itself rather than as what it holds -- so a branch that was ticked and then folded
   // had every one of its ticks discounted and the whole list read zero.
-  const gatherable = ['c.s.0', 'c.s.1', 'root.s.1'];
-  assert.equal(gatheredPercentage(gatherable, new Set()), 0);
-  assert.equal(gatheredPercentage(gatherable, new Set(['c.s.0', 'c.s.1'])), 67);
-  assert.equal(gatheredPercentage(gatherable, new Set(gatherable)), 100);
+  const casing = tree('casing', [tree('plate'), tree('rod')]);
+  const root = tree('root', [casing, tree('wire')]);
+  const percentage = ticks => gatheredPercentage(branchProgress(root, new Set(ticks)).get('root'));
+  assert.equal(percentage([]), 0);
+  assert.equal(percentage(['plate', 'rod']), 67);
+  assert.equal(percentage(['plate', 'rod', 'wire']), 100);
+  casing.collapsedSource = casing.source;
+  casing.source = undefined;
+  assert.equal(percentage(['plate', 'rod']), 67);
   // Nothing to gather is not the same as everything gathered.
-  assert.equal(gatheredPercentage([], new Set(['c.s.0'])), 0);
+  assert.equal(gatheredPercentage({gathered: 0, total: 0}), 0);
 });
 
-test('keeps a tick for something the tree no longer needs, but cannot count it', () => {
-  const gatherable = ['c.s.0', 'c.s.1'];
-  const stored = new Set(['c.s.0', 'gone.s.3']);
-  assert.deepEqual([...countableCompleted(gatherable, stored)], ['c.s.0']);
-  assert.equal(
-    gatheredPercentage(gatherable, countableCompleted(gatherable, stored)),
-    50,
-  );
-  // Unchanged sets keep their identity, so this can be used in a render path.
-  const live = new Set(['c.s.0']);
-  assert.equal(countableCompleted(gatherable, live), live);
-  assert.equal(countableCompleted(gatherable, new Set()).size, 0);
+test('a tick for something the tree no longer needs is not counted', () => {
+  const root = tree('root', [tree('plate'), tree('rod')]);
+  const progress = branchProgress(root, new Set(['plate', 'gone']));
+  assert.deepEqual(progress.get('root'), {gathered: 1, total: 2});
 });
 
 test('the checklist measures the tree rather than the flat totals', () => {
@@ -274,32 +286,63 @@ test('the checklist measures the tree rather than the flat totals', () => {
   // so one machine cannot read as far as four hundred ingots.
   assert.match(
     screen,
-    /gatherableNodeIdsUnder\(snapshot\.root, \{\s*byproductCoverageByNode: snapshot\.totals\.byproductCoverageByNode,\s*kind,\s*catalysts,\s*\}\)/u,
+    /branchProgress\(snapshot\.root, completed, \{\s*byproductCoverageByNode: snapshot\.totals\.byproductCoverageByNode,\s*kind,\s*catalysts,\s*\}\)/u,
   );
-  assert.match(screen, /gatheredPercentage\(gatherable, countable\)/u);
+  assert.match(screen, /gatheredPercentage\(materialTotal\)/u);
   // totals.inputs still feeds the CSV, but nothing about progress depends on it any more.
   assert.doesNotMatch(screen, /totals\.inputs/u);
 });
 
-test('a tick is written once, outside the state updater', () => {
+test('the checklist costs nothing behind another tab, and only what is on screen in front', () => {
   const screen = readFileSync(
     new URL('../components/ResourcesScreen.tsx', import.meta.url),
     'utf8',
   );
-  const handler = screen.slice(screen.indexOf('const tickRow = useCallback('));
-  const body = handler.slice(0, handler.indexOf('  );') + 4);
-  // React may call an updater speculatively or twice, so a save cannot live inside one.
-  assert.doesNotMatch(body, /setCompleted\(current =>/u);
-  assert.match(body, /setStoredCompleted\(next\);\s*\n\s*persistCompletedResources\(/u);
+  const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8');
+  // A tree of two thousand recipes has over five thousand rows. Building them all behind the tree
+  // froze every edit for a second, whether or not anyone ever opened this tab.
+  assert.match(app, /<ResourcesScreen [^>]*isActive=\{tab === 'resources'\}/u);
+  assert.match(screen, /useWhileActive\(useGraphTotals\(\)\.snapshot, isActive\)/u);
+  assert.match(screen, /<FlatList\s+data=\{rows\}/u);
+  assert.doesNotMatch(screen, /rows\.map\(/u);
+});
+
+test('a tick is saved once and reaches every screen that shows the list', () => {
+  withStorage(store => {
+    const saves = [];
+    const setItem = globalThis.localStorage.setItem;
+    globalThis.localStorage.setItem = (key, value) => {
+      saves.push(key);
+      setItem(key, value);
+    };
+    const seen = [];
+    const stopFirst = subscribeCompletedResources((key, completed) => seen.push(['list', key, completed]));
+    const stopSecond = subscribeCompletedResources((key, completed) => seen.push(['map', key, completed]));
+    completeResources(descriptor, 'item|a', new Set(['x']), ['y', 'z'], true);
+    stopFirst();
+    completeResources(descriptor, 'item|a', new Set(['x', 'y', 'z']), ['x'], false);
+    stopSecond();
+    completeResources(descriptor, 'item|a', new Set(['y', 'z']), ['z'], false);
+
+    const key = resourceProgressKey(descriptor, 'item|a');
+    assert.deepEqual(saves, [key, key, key]);
+    assert.equal(store.get(key), '["y"]');
+    assert.deepEqual(
+      seen.map(([screen, changedKey, completed]) => [screen, changedKey, [...completed]]),
+      [
+        ['list', key, ['x', 'y', 'z']],
+        ['map', key, ['x', 'y', 'z']],
+        ['map', key, ['y', 'z']],
+      ],
+    );
+  });
 });
 
 test('reloading progress follows the list being tracked, not the descriptor object', () => {
-  const screen = readFileSync(
-    new URL('../components/ResourcesScreen.tsx', import.meta.url),
-    'utf8',
-  );
+  const store = readFileSync(new URL('./resourceProgress.ts', import.meta.url), 'utf8');
   // The context hands out a new descriptor object on unrelated updates; keying the reload on it
   // threw away in-memory ticks on each of those and read storage again behind them.
-  assert.match(screen, /const progressKey = rootKey \? resourceProgressKey\(/u);
-  assert.match(screen, /\}, \[progressKey\]\);/u);
+  const hook = store.slice(store.indexOf('export function useCompletedResources('));
+  assert.match(hook, /\}, \[progressKey\]\);/u);
+  assert.doesNotMatch(hook, /\[[^\]]*\bdescriptor\b[^\]]*\],?\s*\);/u);
 });

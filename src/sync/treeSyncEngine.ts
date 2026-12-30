@@ -10,6 +10,9 @@
  */
 
 export const TREE_SYNC_STORAGE_VERSION = 1;
+/** What the account and the Minecraft mods accept for one tree; the server enforces the same. */
+const MAX_TREE_SELECTIONS = 2048;
+const MAX_TREE_BYTES = 1_048_576;
 const MAX_PUSH_CHANGES = 8;
 const MAX_PUSH_BYTES = 3_500_000;
 const MAX_ALIASES = 300;
@@ -224,6 +227,17 @@ export function treeSyncStorageKey(userId: string): string {
   return `treeSync:v${TREE_SYNC_STORAGE_VERSION}:${userId}`;
 }
 
+function isTooLargeToSync(change: PendingChange): boolean {
+  if (change.kind !== 'save') return false;
+  const {document} = change;
+  return (
+    (isRecord(document) &&
+      Array.isArray(document.selections) &&
+      document.selections.length > MAX_TREE_SELECTIONS) ||
+    new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_TREE_BYTES
+  );
+}
+
 class SyncRequestError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
@@ -242,6 +256,7 @@ export class TreeSyncEngine {
   private status: TreeSyncStatus = 'idle';
   private message: string | null = null;
   private atLimit = false;
+  private hasOversizedTree = false;
   private lastSyncedAt: number | null = null;
   private keptBoth: string[] = [];
   private running: Promise<void> | null = null;
@@ -567,7 +582,10 @@ export class TreeSyncEngine {
    */
   poll(): Promise<void> {
     if (this.disposed || this.running || this.timer !== null) return Promise.resolve();
-    if (Object.keys(this.stored.pending).length > 0) return this.sync();
+    // A tree that is too large waits for an edit, so on its own it is nothing to announce.
+    if (Object.values(this.stored.pending).some(change => !isTooLargeToSync(change))) {
+      return this.sync();
+    }
     return this.start(true);
   }
 
@@ -584,7 +602,9 @@ export class TreeSyncEngine {
       this.status = 'idle';
       this.message = this.atLimit
         ? 'Your account is at its tree limit. Delete a synced tree to save new ones.'
-        : null;
+        : this.hasOversizedTree
+          ? 'A tree with more than 2,048 recipes is too large to sync. It stays on this device.'
+          : null;
       this.lastSyncedAt = this.now();
       this.retryIndex = 0;
     } catch (error) {
@@ -643,7 +663,14 @@ export class TreeSyncEngine {
 
   private async push(): Promise<void> {
     this.atLimit = false;
-    const refused = new Set<string>();
+    // The server refuses a whole upload over one bad tree, so a tree that is too large is held
+    // back here. It stays queued: an edit may shrink it, and it still counts as unsynced work.
+    const refused = new Set(
+      Object.entries(this.stored.pending)
+        .filter(([, change]) => isTooLargeToSync(change))
+        .map(([id]) => id),
+    );
+    this.hasOversizedTree = refused.size > 0;
     // Each pass either settles an entry or re-queues a kept-both copy under a new ID, which
     // settles on the following pass.
     for (let pass = 0; pass < 64; pass += 1) {

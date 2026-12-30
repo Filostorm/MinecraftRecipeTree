@@ -18,7 +18,7 @@ test('OAuth callbacks are exchanged during Supabase initialization before the ac
   assert.match(clientSource, /detectSessionInUrl:\s*true/u);
   assert.match(clientSource, /appendPkceFlowIdToRedirects:\s*true/u);
   assert.doesNotMatch(clientSource, /exchangeCodeForSession/u);
-  assert.match(contextSource, /await client\.auth\.initialize\(\)[\s\S]*?return refresh\(\)/u);
+  assert.match(contextSource, /await client\.auth\.initialize\(\)[\s\S]*?await completeProviderSignIn\(client\)[\s\S]*?return refresh\(\)/u);
 });
 
 test('OAuth callback parameters are removed without discarding the current path', () => {
@@ -32,8 +32,38 @@ test('OAuth callback parameters are removed without discarding the current path'
 test('authentication is opened from the header instead of the Favorites dialog', () => {
   assert.match(appSource, /accessibilityLabel=\{[\s\S]*?'Sign in to Recipe Tree'/u);
   assert.match(appSource, /account\.user\?\.displayName \?\? 'Sign in'/u);
-  assert.match(signInSource, /Continue with Discord/u);
-  assert.doesNotMatch(favoritesSource, /Continue with Discord|Email address|Password \(8\+ characters\)/u);
+  assert.match(signInSource, /<ProviderSignInButtons/u);
+  assert.doesNotMatch(favoritesSource, /ProviderSignInButtons|Email address|Password \(8\+ characters\)/u);
+});
+
+test('every sign-in screen offers Discord, Google and Apple through the same buttons', async () => {
+  const {SIGN_IN_PROVIDERS, SIGN_IN_PROVIDER_NAMES} = await import('./signInProviders.ts');
+  assert.deepEqual([...SIGN_IN_PROVIDERS], ['discord', 'google', 'apple']);
+  assert.deepEqual(SIGN_IN_PROVIDERS.map(provider => SIGN_IN_PROVIDER_NAMES[provider]), ['Discord', 'Google', 'Apple']);
+  for (const file of ['./SignInModal.tsx', './SignInModal.native.tsx', './AccountModal.native.tsx']) {
+    const source = await readFile(new URL(file, import.meta.url), 'utf8');
+    assert.match(source, /<ProviderSignInButtons/u, file);
+    assert.match(source, /account\.signInWithProvider\(provider\)/u, file);
+  }
+});
+
+test('Discord and Apple start their own OAuth sign-in and return to the requested page', async () => {
+  const {performProviderSignIn} = await import('./providerSignIn.ts');
+  const calls = [];
+  const client = {auth: {signInWithOAuth: async options => {calls.push(options); return {error: null};}}};
+  for (const provider of ['discord', 'apple']) {
+    await performProviderSignIn(client, provider, 'https://example.com/');
+  }
+  assert.deepEqual(calls, ['discord', 'apple'].map(provider => ({provider, options: {redirectTo: 'https://example.com/'}})));
+  const failing = {auth: {signInWithOAuth: async () => ({error: new Error('provider disabled')})}};
+  await assert.rejects(performProviderSignIn(failing, 'apple', 'https://example.com/'), /provider disabled/u);
+});
+
+test('the app opens every sign-in from our own site, which the iPhone names in its prompt', async () => {
+  const source = await readFile(new URL('./providerSignIn.native.ts', import.meta.url), 'utf8');
+  assert.match(source, /prepareGoogleSignIn\('app', NATIVE_API_ORIGIN\)/u);
+  assert.match(source, /openSignInPage\(`\$\{NATIVE_API_ORIGIN\}\$\{SIGN_IN_START_PATH\}\?\$\{query\}`\)/u);
+  assert.doesNotMatch(source, /openAuthSessionAsync\(data\.url/u);
 });
 
 test('the account action precedes the pack picker on wide screens and uses the compact control row', () => {

@@ -1,7 +1,8 @@
 import type {User} from '@supabase/supabase-js';
 import React, {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {Platform} from 'react-native';
-import {performDiscordSignIn} from './discordSignIn';
+import {completeProviderSignIn, performProviderSignIn} from './providerSignIn';
+import type {SignInProvider} from './signInProviders';
 import {cleanFailedAccountAuthRedirect, supabaseAccountClient} from './supabaseClient';
 import {validDisplayName, validEmail, validPassword} from './userCredentials';
 import {recipeTreeUserIdentity} from './userIdentity';
@@ -20,7 +21,7 @@ interface UserContextValue {
   user: RecipeTreeUser | null;
   revision: number;
   error: string | null;
-  signInWithDiscord(): Promise<void>;
+  signInWithProvider(provider: SignInProvider): Promise<void>;
   sendMagicLink(email: string): Promise<void>;
   signInWithPassword(email: string, password: string): Promise<void>;
   signUpWithPassword(email: string, password: string): Promise<'signed_in' | 'confirmation_required'>;
@@ -104,6 +105,7 @@ export function UserProvider({children}: {children: React.ReactNode}) {
           if (alive) applyUser(session?.user ?? null);
         });
         unsubscribe = () => subscription.data.subscription.unsubscribe();
+        await completeProviderSignIn(client);
         return refresh();
       })
       .catch(cause => {
@@ -118,9 +120,9 @@ export function UserProvider({children}: {children: React.ReactNode}) {
     };
   }, [applyUser, refresh]);
 
-  const signInWithDiscord = useCallback(async () => {
+  const signInWithProvider = useCallback(async (provider: SignInProvider) => {
     const client = await supabaseAccountClient();
-    await performDiscordSignIn(client, currentReturnUrl());
+    await performProviderSignIn(client, provider, currentReturnUrl());
   }, []);
 
   const sendMagicLink = useCallback(async (email: string) => {
@@ -208,7 +210,7 @@ export function UserProvider({children}: {children: React.ReactNode}) {
       user,
       revision,
       error,
-      signInWithDiscord,
+      signInWithProvider,
       sendMagicLink,
       signInWithPassword,
       signUpWithPassword,
@@ -225,7 +227,7 @@ export function UserProvider({children}: {children: React.ReactNode}) {
       refresh,
       revision,
       sendMagicLink,
-      signInWithDiscord,
+      signInWithProvider,
       signInWithPassword,
       signOut,
       signUpWithPassword,

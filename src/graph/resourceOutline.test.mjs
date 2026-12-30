@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {
+  branchProgress,
   filterOutlineRows,
   gatherableNodeIdsUnder,
+  outlineIndentStep,
+  sameOutlineRow,
   isOutlineBranch,
   outlineRowKind,
   outlineResourceRows,
@@ -371,4 +374,73 @@ test('a tool in the middle of a recipe stays in the middle', () => {
     resourceOutlineRows(root, {catalysts: new Set(['c.s.1'])}).map(r => r.key),
     ['casing', 'rod', 'hammer', 'plate'],
   );
+});
+
+/** A repeatable stream of numbers, so a failing tree can be built again. */
+function numbers(seed) {
+  let state = seed;
+  return () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+}
+
+test('counting every branch at once agrees with asking each branch in turn', () => {
+  for (let seed = 1; seed <= 40; seed += 1) {
+    const random = numbers(seed);
+    const nodes = [];
+    const grow = (id, depth) => {
+      const made = {id, key: `item|${id}`, ancestors: []};
+      nodes.push(made);
+      const count = depth === 0 ? 3 : Math.floor(random() * 4);
+      if (depth > 5 || count === 0) return made;
+      const source = {
+        id: `${id}.s`,
+        kind: 'recipe',
+        inputs: Array.from({length: count}, (_unused, index) => grow(`${id}.s.${index}`, depth + 1)),
+      };
+      // Folded branches still count, so some of these are put away.
+      if (random() < 0.25) made.collapsedSource = source;
+      else made.source = source;
+      return made;
+    };
+    const root = grow('root', 0);
+    const some = share => new Set(nodes.filter(() => random() < share).map(({id}) => id));
+    const gathered = some(0.4);
+    const catalysts = some(0.15);
+    const byproductCoverageByNode = new Map(
+      [...some(0.1)].map(id => [id, {remainingAmount: 0, creditedAmount: 2, allocations: []}]),
+    );
+    for (const kind of [undefined, 'consumed', 'catalyst']) {
+      const options = {kind, catalysts, byproductCoverageByNode};
+      const progress = branchProgress(root, gathered, options);
+      assert.equal(progress.size, nodes.length);
+      for (const current of nodes) {
+        const ids = gatherableNodeIdsUnder(current, options);
+        assert.deepEqual(
+          progress.get(current.id),
+          {gathered: ids.filter(id => gathered.has(id)).length, total: ids.length},
+          `seed ${seed}, ${String(kind)}, ${current.id}`,
+        );
+      }
+    }
+  }
+});
+
+test('a row read again from an unchanged tree is the same row', () => {
+  const {root} = tree();
+  const [first, second] = [resourceOutlineRows(root), resourceOutlineRows(root)];
+  assert.notEqual(first[0], second[0]);
+  assert.ok(first.every((row, index) => sameOutlineRow(row, second[index])));
+  assert.equal(sameOutlineRow(first[0], {...first[0], amount: 99}), false);
+  assert.equal(sameOutlineRow(first[0], {...first[0], tag: 'c:plates'}), false);
+});
+
+test('a deep tree indents less per level instead of running off a phone', () => {
+  const rows = depth => [{depth: 0}, {depth}];
+  assert.equal(outlineIndentStep(rows(4), 1280), 18);
+  const step = outlineIndentStep(rows(20), 390);
+  assert.ok(step >= 2 && step * 20 <= 390 * 0.3 + 0.001, `a step of ${step}`);
+  // A tree that is only one level deep, or empty, still has a step to use.
+  assert.equal(outlineIndentStep([], 390), 18);
 });

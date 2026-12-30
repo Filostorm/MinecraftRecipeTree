@@ -1,4 +1,4 @@
-import React, {useMemo, useRef} from 'react';
+import React, {useMemo, useRef, useSyncExternalStore, type RefObject} from 'react';
 import {PanResponder, StyleSheet, View, type GestureResponderEvent} from 'react-native';
 import {theme} from '../theme';
 import type {GraphLayout} from './layout';
@@ -51,17 +51,22 @@ const MinimapNodes = React.memo(function MinimapNodes({rects}: {rects: readonly 
  */
 export const GraphMinimap = React.memo(function GraphMinimap({
   layout,
-  transform,
+  transformRef,
+  watchTransform,
   viewport,
   onRecenter,
   style,
 }: {
   layout: GraphLayout;
-  transform: GraphTransform;
+  transformRef: RefObject<GraphTransform>;
+  /** Calls back whenever the transform has changed, which is more often than the tree renders. */
+  watchTransform: (watcher: () => void) => () => void;
   viewport: {w: number; h: number};
   onRecenter: (graphPoint: {x: number; y: number}) => void;
   style?: object;
 }) {
+  const current = () => transformRef.current;
+  const transform = useSyncExternalStore(watchTransform, current, current);
   const projection = useMemo(
     () => minimapProjection(layout, MINIMAP_MAX_WIDTH, MINIMAP_MAX_HEIGHT),
     [layout],
@@ -144,7 +149,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: theme.border,
-    backgroundColor: 'rgba(23,29,38,0.94)',
+    backgroundColor: theme.panel,
     overflow: 'hidden',
   },
   node: {

@@ -108,5 +108,5 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: theme.accent,
   },
-  doneButtonText: {color: '#07120a', fontSize: 12, fontWeight: '800'},
+  doneButtonText: {color: theme.onAccent, fontSize: 12, fontWeight: '800'},
 });

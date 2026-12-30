@@ -12,11 +12,17 @@ import {
 } from './panGesture.ts';
 
 const graphScreenSource = await readFile(new URL('./GraphScreen.tsx', import.meta.url), 'utf8');
+const transformSource = await readFile(new URL('./useGraphTransform.ts', import.meta.url), 'utf8');
 // The node menu is its own module: the resources list opens the same one, so it cannot live inside
 // the graph screen any more.
 const nodeMenuSource = await readFile(new URL('./NodeActionMenu.tsx', import.meta.url), 'utf8');
-const lowDetailCanvasSource = await readFile(
-  new URL('./LowDetailGraphCanvas.tsx', import.meta.url),
+const nodeActionsSource = await readFile(new URL('./nodeActions.ts', import.meta.url), 'utf8');
+const compactNodeSource = await readFile(
+  new URL('./CompactItemNodeView.tsx', import.meta.url),
+  'utf8',
+);
+const overviewSource = await readFile(
+  new URL('./TreeOverviewCanvas.tsx', import.meta.url),
   'utf8',
 );
 
@@ -54,28 +60,20 @@ test('web graph zoom keeps detailed content crisp and composites low-detail tree
     anchorMarkup,
     /Platform\.OS === 'web'[\s\S]*?translateY: displayTransform\.y\},\s*\],\s*willChange: 'transform',/u,
   );
-  assert.match(
-    anchorMarkup,
-    /lowDetailGraph[\s\S]*?transformOrigin:\s*'0 0'/u,
-  );
-  // Native still applies translation and scale together on one layer, which is the ternary's
-  // other branch rather than a platform check of its own.
-  assert.match(
-    anchorMarkup,
-    /: \{\s*transform: \[\s*\{translateX: displayTransform\.x\},\s*\{translateY: displayTransform\.y\},\s*\{scale: displayTransform\.scale\},/u,
-  );
+  // A phone moves and scales one layer, without rendering the tree for it.
+  assert.match(anchorMarkup, /: movingStyle,/u);
 });
 
-test('far-zoom web graphs use one inert canvas without recipe hover expansion', () => {
-  assert.match(graphScreenSource, /<LowDetailGraphCanvas/u);
-  assert.match(graphScreenSource, /rasterLowDetailGraph \? 0 : GRAPH_VIEWPORT_OVERSCAN/u);
-  assert.doesNotMatch(
+test('from afar the web draws a tree on one canvas, with only the starting item as a real node', () => {
+  assert.match(graphScreenSource, /\{showOverview && \(\s*<TreeOverviewCanvas/u);
+  assert.match(
     graphScreenSource,
-    /lowDetailRecipeHover|hoveredLowDetailRecipe|previewMagnification|pointermove/u,
+    /if \(showOverview\) \{\s*const nodes = graph\.nodes\.filter\(\(\{item\}\) => item\.id === 'root'\);/u,
   );
-  assert.match(lowDetailCanvasSource, /createElement\('canvas'\)/u);
-  assert.match(lowDetailCanvasSource, /pointerEvents="none"/u);
-  assert.match(lowDetailCanvasSource, /imageSmoothingEnabled = false/u);
+  // The views pan on the same recompute threshold as they are culled with.
+  assert.match(graphScreenSource, /cullingTransform,\s*viewportSize,[^)]*?GRAPH_VIEWPORT_OVERSCAN,/u);
+  assert.match(overviewSource, /accessibilityRole="image"/u);
+  assert.match(overviewSource, /addEventListener\('contextmenu'/u);
 });
 
 test('interface zoom scales graph menu chrome without scaling the graph canvas', () => {
@@ -86,53 +84,46 @@ test('interface zoom scales graph menu chrome without scaling the graph canvas',
   assert.match(graphScreenSource, /style=\{\[styles\.controls, graphMenuScaleStyle\]\}/u);
   assert.match(
     graphScreenSource,
-    /style=\{\[styles\.ctrlBtn, styles\.fitControl, graphMenuScaleStyle(?:,|\])/u,
+    /style=\{\[\s*controlStyles\.ctrlBtn,\s*styles\.fitControl,\s*graphMenuScaleStyle,/u,
   );
-  // The totals panel used to stand in for zoomed chrome here; it moved out of the canvas when
-  // its controls were split into standalone settings, so a notice that is still on it is used.
-  assert.match(
-    graphScreenSource,
-    /style=\{\[styles\.exportNotice, bottomNoticeStyle, graphMenuScaleStyle\]\}/u,
-  );
+  assert.match(graphScreenSource, /const noticesStyle = \[\s*graphMenuScaleStyle,/u);
+  assert.match(graphScreenSource, /<TreeNotices style=\{noticesStyle\}>/u);
   assert.match(
     graphScreenSource,
     /style=\{\[styles\.recipeLookupCard, graphMenuScaleStyle\]\}/u,
   );
-  const graphCanvasMarkup = graphScreenSource.slice(
-    graphScreenSource.indexOf('<View\n        ref={setCanvasRef}'),
-    graphScreenSource.indexOf('{graphLayout.fallback'),
-  );
+  const canvasStart = graphScreenSource.indexOf('<View\n        ref={setCanvasRef}');
+  const canvasEnd = graphScreenSource.indexOf('\n      </View>\n', canvasStart);
+  assert.ok(canvasStart > 0 && canvasEnd > canvasStart);
+  const graphCanvasMarkup = graphScreenSource.slice(canvasStart, canvasEnd);
   assert.doesNotMatch(graphCanvasMarkup, /graphMenuScaleStyle|zoom:\s*interfaceZoom/u);
 });
 
 test('collapsed graph controls put their label on the chevron button', () => {
   assert.match(
     graphScreenSource,
-    /!showGraphControls && \([\s\S]*?<Text style=\{\[styles\.ctrlBtnText, noSelect\]\}>\s*Graph controls\s*<\/Text>[\s\S]*?<DisclosureChevron/u,
+    /!showGraphControls && \([\s\S]*?<Text style=\{\[controlStyles\.ctrlBtnText, noSelect\]\}>\s*Graph controls\s*<\/Text>[\s\S]*?<DisclosureChevron/u,
   );
   assert.doesNotMatch(graphScreenSource, /controlOptionsTitle:|accessibilityRole="header"[\s\S]*?>\s*Graph controls/u);
   assert.doesNotMatch(graphScreenSource, /controlMenuBtnText/u);
 });
 
 test('compact byproduct nodes support alternate recipe gestures', () => {
+  assert.match(compactNodeSource, /double tap to change recipe/u);
   assert.match(
-    graphScreenSource,
-    /double tap to change recipe/u,
-  );
-  assert.match(
-    graphScreenSource,
+    nodeActionsSource,
     /onContextMenu:[\s\S]*?preventDefault[\s\S]*?onActions\(nodeActionPointer\(event\)\)/u,
   );
-  assert.match(graphScreenSource, /long press or right click for node options/u);
+  assert.match(compactNodeSource, /long press or right click for node options/u);
   assert.match(
-    graphScreenSource,
+    compactNodeSource,
     // Node-taking now, so the node views can be memoized; the 280ms wait that separates a single
     // tap from a double tap is what this is guarding.
     /pendingTapRef\.current = setTimeout\([\s\S]*?onTap\(node, radialTap\)[\s\S]*?280/u,
   );
   assert.match(
     graphScreenSource,
-    /treeTotals\.byproductCoverageByNode\.has\(n\.item\.id\)[\s\S]*?openPickerWithErrorHandling/u,
+    /onChangeRecipe=\{!isRoot && coverage && choiceCount > 0 \? onChangeRecipe : undefined\}/u,
   );
 });
 
@@ -150,18 +141,18 @@ test('node actions use an anchored state-aware menu instead of a modal', () => {
 });
 
 test('compact nodes render wide item and fluid quantities when amounts are enabled', () => {
-  assert.doesNotMatch(graphScreenSource, /onHoverIn=.*Quantity|quantityTooltipVisible/u);
+  assert.doesNotMatch(compactNodeSource, /onHoverIn=.*Quantity|quantityTooltipVisible/u);
   assert.match(
-    graphScreenSource,
+    compactNodeSource,
     /const showCountBadge = countBadgeText === '✓' \|\| showAmounts/u,
   );
-  assert.doesNotMatch(graphScreenSource, /compactQuantityPlacement/u);
+  assert.doesNotMatch(compactNodeSource, /compactQuantityPlacement/u);
 });
 
 test('node alternative previews stay aligned to the item icon pixel grid', () => {
   assert.match(
     nodeMenuSource,
-    /const alternatives = Array\.from\([\s\S]*?item\.id[\s\S]*?item\.n[\s\S]*?\.values\(\)/u,
+    /item\.id[\s\S]*?item\.n[\s\S]*?const alternatives = Array\.from\([\s\S]*?\.values\(\)/u,
   );
   assert.match(
     nodeMenuSource,
@@ -231,31 +222,32 @@ test('rebasing after a pinch preserves the current transform before panning resu
   });
 });
 
-test('panning does not re-render every visible node', () => {
+test('panning does not re-render every visible node', async () => {
   // A new transform every frame re-renders the graph. Unless the node views are memoized *and* their
   // props keep their identity, every visible node re-renders with it -- recipe previews, chips
   // and all -- which is a per-frame cost rather than a per-tree one.
   for (const view of ['CompactItemNodeView', 'ItemNodeView', 'SourceNodeView']) {
     assert.match(
-      graphScreenSource,
+      await readFile(new URL(`./${view}.tsx`, import.meta.url), 'utf8'),
       new RegExp(`const ${view} = React\\.memo\\(function ${view}\\(`, 'u'),
       `${view} is not memoized`,
     );
   }
   // An inline closure is a fresh prop on every frame, and a memo cannot see past it.
   const renderBlock = graphScreenSource.slice(
-    graphScreenSource.indexOf('{!rasterLowDetailGraph && renderedGraph?.nodes.map(n =>'),
+    graphScreenSource.indexOf('const nodeElements = useMemo('),
   );
-  const nodeMarkup = renderBlock.slice(0, renderBlock.indexOf('</View>'));
-  assert.doesNotMatch(nodeMarkup, /on(Tap|Collapse|Swap|Info|Actions)=\{\(?\w*\)? ?=>/u);
+  const nodeMarkup = renderBlock.slice(0, renderBlock.indexOf('[\n      animateMobs,'));
+  assert.match(nodeMarkup, /<CompactItemNodeView[\s\S]*<SourceNodeView/u);
+  assert.doesNotMatch(nodeMarkup, /on(Tap|Collapse|Swap|Info|Actions|ChangeRecipe)=\{\(?\w*\)? ?=>/u);
 });
 
 test('gesture updates are coalesced to one render per frame', () => {
   // Pointer and touch moves arrive far faster than the screen refreshes -- a high-polling mouse
   // reports hundreds of times a second -- so rendering per event threw most of that work away
   // before anything was drawn, and stuttered on trees small enough to rule out their size.
-  assert.match(graphScreenSource, /const scheduleTransform = useCallback\(/u);
-  assert.match(graphScreenSource, /transformFrameRef\.current = requestAnimationFrame\(/u);
+  assert.match(transformSource, /const scheduleTransform = useCallback\(/u);
+  assert.match(transformSource, /frameRef\.current = requestAnimationFrame\(/u);
   assert.match(
     graphScreenSource,
     /scheduleTransform\(transformForPanGesture\(panOrigin\.current, g\.dx, g\.dy\)\)/u,
@@ -265,7 +257,7 @@ test('gesture updates are coalesced to one render per frame', () => {
   // A discrete change still applies at once: fit and recentre are single actions being waited on.
   assert.match(graphScreenSource, /applyTransform\(transformCenteredOn\(/u);
   // The frame must be released, or an unmount mid-gesture leaves it pointing at a dead setState.
-  assert.match(graphScreenSource, /cancelAnimationFrame\(transformFrameRef\.current\)/u);
+  assert.match(transformSource, /cancelAnimationFrame\(frameRef\.current\)/u);
 });
 
 test('panning composites on web instead of reflowing the tree', () => {

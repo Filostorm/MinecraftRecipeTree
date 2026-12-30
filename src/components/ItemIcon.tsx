@@ -19,6 +19,7 @@ import {
 } from '../data/projecteEmc';
 import {theme} from '../theme';
 import {CatalogItem} from '../types';
+import {itemIconFallbackColor} from './itemIconFallback';
 import {
   ITEM_ICON_LOAD_TIMEOUT_MS,
   ITEM_ICON_SPINNER_DELAY_MS,
@@ -39,14 +40,7 @@ export const pixelated =
 /** Icon fallback labels are UI chrome and should not become a browser text selection. */
 const noSelect = Platform.OS === 'web' ? ({userSelect: 'none'} as unknown as object) : null;
 
-const FALLBACK_COLORS = ['#7d5ba6', '#5b8aa6', '#5ba67d', '#a6915b', '#a65b5b', '#5b5fa6', '#86a65b'];
 const reportedMissingEmcIcons = new Set<string>();
-
-function colorFor(key: string): string {
-  let h = 0;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
-  return FALLBACK_COLORS[Math.abs(h) % FALLBACK_COLORS.length];
-}
 
 interface ItemIconFallbackProps {
   colorKey: string;
@@ -63,7 +57,7 @@ function ItemIconFallback({colorKey, label, size}: ItemIconFallbackProps) {
       accessibilityLabel={`${visibleLabel} icon unavailable`}
       style={[
         styles.fallback,
-        {width: size, height: size, backgroundColor: colorFor(colorKey)},
+        {width: size, height: size, backgroundColor: itemIconFallbackColor(colorKey)},
       ]}>
       <Text style={[styles.fallbackText, {fontSize: Math.max(10, size * 0.45)}, noSelect]}>
         {visibleLabel.charAt(0).toUpperCase() || '?'}

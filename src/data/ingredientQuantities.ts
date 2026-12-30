@@ -57,8 +57,16 @@ export function normalizeRecipeInputAmount(key: string, raw: number): number | n
   return Math.max(1, Math.ceil(amount));
 }
 
+const LARGE_AMOUNTS: readonly (readonly [number, string])[] = [
+  [1e12, 'T'],
+  [1e9, 'B'],
+  [1e6, 'M'],
+];
+
 export function formatAmount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  // What rounds up to the next unit belongs to it: 999,960,000 is 1.0B rather than 1000.0M.
+  const large = LARGE_AMOUNTS.find(([unit]) => n >= unit * 0.99995);
+  if (large) return `${(n / large[0]).toFixed(1)}${large[1]}`;
   if (n >= 10_000) return `${Math.round(n / 1000)}k`;
   if (Number.isInteger(n)) return String(n);
 
@@ -81,6 +89,20 @@ export function formatIngredientQuantity(key: string, amount: number | null): st
   return amount == null
     ? '×?'
     : `×${formatAmount(amount > 0 ? Math.ceil(amount) : amount)}`;
+}
+
+/** Beyond this, the digits of an amount say less than their number. */
+const MOST_WRITTEN_OUT = 10_000_000;
+
+/** The same notation with thousands written out (×23,850), for places with room for a whole number. */
+export function formatFullQuantity(key: string, amount: number | null): string {
+  if (amount === null || amount < 1_000 || amount >= MOST_WRITTEN_OUT) {
+    return formatIngredientQuantity(key, amount);
+  }
+  const written = Math.ceil(amount).toLocaleString('en-US');
+  if (isBulkIngredient(key)) return `${written} mB`;
+  if (isEmcIngredient(key)) return `${written} EMC`;
+  return `×${written}`;
 }
 
 /** Recipe-chip notation places the item multiplier before the ingredient name. */

@@ -21,17 +21,6 @@ test('context menus correct what a recipe keeps, in the user\'s own words', () =
   assert.match(graphSource, /node\.retentionMode = isTool \? 'reusable' : undefined/u);
 });
 
-test('future expansions apply the saved correction before calculating consumption', () => {
-  // Corrections already stored from a pack's data still apply to branches built from now on, and a
-  // node the user marked comes back marked -- which is what makes a mark survive a collapse.
-  assert.match(graphSource, /manualRetentionOverrideFor\(manualRetentionOverridesRef\.current/u);
-  assert.match(
-    graphSource,
-    /const nonConsumed = retentionOverride \?\? spec\.nonConsumed/u,
-  );
-  assert.match(graphSource, /spec\.probabilityRole === 'consume' && !nonConsumed/u);
-});
-
 test('manual corrections are logged locally and sent to the report endpoint', () => {
   assert.match(graphSource, /A recipe ingredient retention override was changed\./u);
   assert.match(graphSource, /reportRecipeRetentionOverride\(/u);

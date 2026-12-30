@@ -4,6 +4,7 @@ import {
   DENSE_GRAPH_LOW_DETAIL_SCALE,
   DENSE_GRAPH_NODE_THRESHOLD,
   NODE_AMOUNT_LABEL_MIN_SCALE,
+  detailTierOf,
   shouldShowNodeAmounts,
   shouldUseLowDetailGraph,
 } from './renderDetail.ts';
@@ -23,4 +24,11 @@ test('hides graph amounts at distant zoom while retaining them in exports', () =
   assert.equal(shouldShowNodeAmounts(NODE_AMOUNT_LABEL_MIN_SCALE - 0.01), false);
   assert.equal(shouldShowNodeAmounts(0.12, true), true);
   assert.equal(shouldShowNodeAmounts(Number.NaN), false);
+});
+
+test('names how much of a large tree there is to see', () => {
+  assert.equal(detailTierOf(0.12), 'icons');
+  assert.equal(detailTierOf(DENSE_GRAPH_LOW_DETAIL_SCALE), 'icons');
+  assert.equal(detailTierOf(0.5), 'nodes');
+  assert.equal(detailTierOf(NODE_AMOUNT_LABEL_MIN_SCALE), 'amounts');
 });

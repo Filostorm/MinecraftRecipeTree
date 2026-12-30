@@ -18,7 +18,7 @@ export function preferredSourceTargets(
     if (node.key === selected.key && !node.loading && !node.cyclic) {
       matches.add(node);
     }
-    const children = node.source?.inputs ?? [];
+    const children = (node.source ?? node.collapsedSource)?.inputs ?? [];
     for (let index = children.length - 1; index >= 0; index -= 1) {
       traversal.push(children[index]);
     }

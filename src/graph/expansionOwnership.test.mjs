@@ -4,6 +4,7 @@ import {
   deferredRecipeExpansionNodes,
   duplicateRecipeExpansions,
   findRecipeExpansionOwner,
+  orphanedRecipeExpansions,
   recipeExpansionIdentity,
 } from './expansionOwnership.ts';
 
@@ -105,4 +106,26 @@ test('collects reachable deferred recipe nodes for restoration', () => {
     recipeSource('root.s', [0, 0], [deferred]),
   );
   assert.deepEqual(deferredRecipeExpansionNodes(root), [deferred]);
+});
+
+test('a recipe that is open nowhere anymore is opened once, at the first place that wants it', () => {
+  const waitingFor = (id, key, ref) => ({
+    ...item(id, key),
+    deferredRecipeExpansion: {ref},
+  });
+  const first = waitingFor('root.s.1', 'item|test:gone', [3, 4]);
+  const root = item(
+    'root',
+    'item|test:result',
+    recipeSource('root.s', [0, 0], [
+      item('root.s.0', 'item|test:open', recipeSource('root.s.0.s', [5, 6])),
+      first,
+      waitingFor('root.s.2', 'item|test:gone', [3, 4]),
+      waitingFor('root.s.3', 'item|test:open', [5, 6]),
+    ]),
+  );
+  assert.deepEqual(
+    orphanedRecipeExpansions(root, 'inputs').map(({node, expansion}) => [node, expansion.ref]),
+    [[first, [3, 4]]],
+  );
 });

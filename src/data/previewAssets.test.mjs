@@ -5,10 +5,10 @@ import {
   PREVIEW_SIDECAR_FORMAT,
   isCanonicalRecipePreviewImagePath,
   previewAssetUrl,
+  recipePreviewEntryAt,
   recipePreviewImagePath,
   requireRecipePreviewCategory,
   requireRecipePreviewManifest,
-  selectRecipePreviewEntries,
 } from './previewAssets.ts';
 
 const DATASET = 'a'.repeat(64);
@@ -265,15 +265,12 @@ test('selects inline, sharded, duplicate, and missing preview entries lazily', a
     'category 0',
     PACKS,
   );
-  const inlineSelection = await selectRecipePreviewEntries(
-    inline,
-    new Set([1, 2]),
-    async () => {
-      throw new Error('inline mappings must not request a part');
-    },
-  );
-  assert.deepEqual(inlineSelection.get(1), coordinate);
-  assert.equal(inlineSelection.get(2), null);
+  const loadNothing = async () => {
+    throw new Error('inline mappings must not request a part');
+  };
+  assert.deepEqual(await recipePreviewEntryAt(inline, 1, loadNothing), coordinate);
+  assert.equal(await recipePreviewEntryAt(inline, 2, loadNothing), null);
+  await assert.rejects(recipePreviewEntryAt(inline, 3, loadNothing), /outside its category/u);
 
   const sharded = requireRecipePreviewCategory(
     {
@@ -290,14 +287,11 @@ test('selects inline, sharded, duplicate, and missing preview entries lazily', a
     PACKS,
   );
   const loaded = [];
-  const shardedSelection = await selectRecipePreviewEntries(
-    sharded,
-    new Set([1]),
-    async part => {
-      loaded.push(part.path);
-      return [null, coordinate];
-    },
-  );
+  const loadPart = async part => {
+    loaded.push(part.path);
+    return [null, coordinate];
+  };
+  assert.deepEqual(await recipePreviewEntryAt(sharded, 1, loadPart), coordinate);
   assert.deepEqual(loaded, ['categories/004/part-000.json']);
-  assert.deepEqual(shardedSelection.get(1), coordinate);
+  await assert.rejects(recipePreviewEntryAt(sharded, 0, async () => []), /returned 0 entries/u);
 });

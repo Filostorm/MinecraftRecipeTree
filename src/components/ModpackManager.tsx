@@ -270,7 +270,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 11,
   },
-  primaryText: {color: '#0b2613', fontWeight: '800'},
+  primaryText: {color: theme.onAccent, fontWeight: '800'},
   currentSummary: {
     backgroundColor: theme.panelAlt,
     borderRadius: 8,

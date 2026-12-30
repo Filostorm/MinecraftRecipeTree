@@ -319,60 +319,29 @@ export function requireRecipePreviewCategory(
   };
 }
 
-export async function selectRecipePreviewEntries(
+/** One recipe's picture, or null when the exporter did not produce one. */
+export async function recipePreviewEntryAt(
   document: RecipePreviewCategoryDocument,
-  requestedIndices: ReadonlySet<number>,
+  recipeIndex: number,
   loadPart: (part: RecipePreviewPart) => Promise<RecipePreviewEntry[]>,
-): Promise<Map<number, RecipePreviewEntry>> {
-  const selected = new Map<number, RecipePreviewEntry>();
-  for (const recipeIndex of requestedIndices) {
-    if (!isNonnegativeInteger(recipeIndex) || recipeIndex >= document.count) {
-      throw new Error(
-        `Recipe-preview reference ${document.categoryIndex}:${recipeIndex} is outside its category.`,
-      );
-    }
+): Promise<RecipePreviewEntry> {
+  const reference = `Recipe-preview reference ${document.categoryIndex}:${recipeIndex}`;
+  if (!isNonnegativeInteger(recipeIndex) || recipeIndex >= document.count) {
+    throw new Error(`${reference} is outside its category.`);
   }
-  if (document.previews) {
-    for (const recipeIndex of requestedIndices) {
-      selected.set(recipeIndex, document.previews[recipeIndex]);
-    }
-    return selected;
-  }
-
-  const requestsByPath = new Map<
-    string,
-    {part: RecipePreviewPart; indices: number[]}
-  >();
-  for (const recipeIndex of requestedIndices) {
-    const part = document.parts.find(
-      candidate =>
-        recipeIndex >= candidate.start && recipeIndex < candidate.start + candidate.count,
-    );
-    if (!part) {
-      throw new Error(
-        `Recipe-preview reference ${document.categoryIndex}:${recipeIndex} is not covered by ` +
-          'its descriptor.',
-      );
-    }
-    const request = requestsByPath.get(part.path) ?? {part, indices: []};
-    request.indices.push(recipeIndex);
-    requestsByPath.set(part.path, request);
-  }
-  await Promise.all(
-    [...requestsByPath.values()].map(async ({part, indices}) => {
-      const entries = await loadPart(part);
-      if (entries.length !== part.count) {
-        throw new Error(
-          `Recipe-preview part ${part.path} returned ${entries.length} entries; expected ` +
-            `${part.count}.`,
-        );
-      }
-      for (const recipeIndex of indices) {
-        selected.set(recipeIndex, entries[recipeIndex - part.start]);
-      }
-    }),
+  if (document.previews) return document.previews[recipeIndex];
+  const part = document.parts.find(
+    candidate => recipeIndex >= candidate.start && recipeIndex < candidate.start + candidate.count,
   );
-  return selected;
+  if (!part) throw new Error(`${reference} is not covered by its descriptor.`);
+  const entries = await loadPart(part);
+  if (entries.length !== part.count) {
+    throw new Error(
+      `Recipe-preview part ${part.path} returned ${entries.length} entries; expected ` +
+        `${part.count}.`,
+    );
+  }
+  return entries[recipeIndex - part.start];
 }
 
 export function recipePreviewImagePath(coordinate: RecipePreviewCoordinate): string {

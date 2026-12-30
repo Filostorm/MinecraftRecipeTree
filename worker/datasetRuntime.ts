@@ -96,6 +96,41 @@ export function noStoreJson(value: unknown, status = 200): Response {
   });
 }
 
+/**
+ * The request body, or null when it is larger than allowed. Bytes are counted while they arrive,
+ * so an oversized body is never held in memory.
+ */
+export async function readBoundedBody(
+  request: Request,
+  maximumBytes: number,
+): Promise<Uint8Array | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > maximumBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
 export function methodNotAllowed(allow: string): Response {
   return new Response('Method not allowed', {
     status: 405,

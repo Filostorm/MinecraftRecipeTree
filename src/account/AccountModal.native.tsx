@@ -10,7 +10,8 @@ import {useDatasetCatalog} from '../data/DatasetCatalogContext';
 import {listDownloads, removeDownload, saveDownload} from '../native/packLibrary.native';
 import type {DownloadProgress} from '../native/packDownload';
 import {isLocalPackDescriptor} from '../data/localPackStorage';
-import {DiscordIcon} from '../components/DiscordIcon';
+import {AppIcon} from '../components/AppIcon';
+import {ProviderSignInButtons} from './ProviderSignInButtons';
 import {PackIcon} from '../components/DatasetPicker';
 import {EmailAccountForm} from './EmailAccountForm';
 import {AccountSyncSection} from '../sync/AccountSyncSection';
@@ -97,7 +98,7 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
       <View style={s.card}>
         <View style={s.accountHeader}>
           <View style={s.avatar}>
-            {account.user ? <Text style={s.initial}>{account.user.displayName.charAt(0).toUpperCase()}</Text> : <DiscordIcon size={24} />}
+            {account.user ? <Text style={s.initial}>{account.user.displayName.charAt(0).toUpperCase()}</Text> : <AppIcon name="account" size={24} color="#fff" />}
           </View>
           <View style={s.grow}>
             <Text style={s.title}>{account.user?.displayName ?? 'Your recipe library'}</Text>
@@ -105,12 +106,7 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
           </View>
           {account.user && !editingName && <Action label="Edit" accessibilityLabel="Edit display name" disabled={pending} onPress={() => setEditingName(true)} />}
         </View>
-        {!account.user && (
-          <TouchableOpacity style={[s.discord, pending && s.disabled]} disabled={pending} onPress={() => run(account.signInWithDiscord)} accessibilityRole="button">
-            {pending ? <ActivityIndicator color="#fff" /> : <DiscordIcon size={18} />}
-            <Text style={s.discordText}>{pending ? 'Signing in…' : 'Continue with Discord'}</Text>
-          </TouchableOpacity>
-        )}
+        {!account.user && <ProviderSignInButtons pending={pending} onSignIn={provider => run(() => account.signInWithProvider(provider))} />}
         {!account.user && <EmailAccountForm />}
         {account.user && editingName && (
           <View style={s.editName}>
@@ -251,8 +247,6 @@ const s = StyleSheet.create({
   danger: {color: theme.danger},
   disabled: {opacity: 0.4},
   chevron: {color: theme.textDim, fontSize: 24},
-  discord: {backgroundColor: '#5865f2', minHeight: 48, borderRadius: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9},
-  discordText: {color: '#fff', fontSize: 14, fontWeight: '700'},
   editName: {gap: 8},
   input: {color: theme.text, backgroundColor: theme.panelAlt, borderColor: theme.borderLight, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, minHeight: 44, fontSize: 16},
   editActions: {flexDirection: 'row', justifyContent: 'flex-end'},

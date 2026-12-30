@@ -1,20 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {
-  DEFAULT_USE_BYPRODUCTS,
-  useByproductsFromStoredValue,
-} from './byproductPreference.ts';
 import {createDeferredRecipeSourceResolver} from './expansionOwnership.ts';
 import {calculateTreeTotals} from './treeTotals.ts';
-
-test('byproduct credits default on while preserving an explicit opt-out', () => {
-  assert.equal(DEFAULT_USE_BYPRODUCTS, true);
-  assert.equal(useByproductsFromStoredValue(undefined), true);
-  assert.equal(useByproductsFromStoredValue(null), true);
-  assert.equal(useByproductsFromStoredValue('1'), true);
-  assert.equal(useByproductsFromStoredValue('0'), false);
-});
 
 const item = (id, key, amount, options = {}) => ({
   id,
@@ -545,4 +533,216 @@ test('the graph reads totals through a collapsed root', () => {
   );
   // Only the root: collapsing an ingredient is still a way to say it will be acquired directly.
   assert.doesNotMatch(source, /rootForTotals/u);
+});
+
+test('byproduct credits stay fast when thousands of recipes have something to spare', () => {
+  // One spare item from each recipe, and one ingredient after another that could use it.
+  const recipe = {in: [], out: [[['item|example:part', 1]], [['item|example:slag', 1]]]};
+  const inputs = Array.from({length: 4000}, (_, index) => ({
+    id: `root.s.${index}`,
+    key: index % 2 === 0 ? 'item|example:part' : 'item|example:slag',
+    amount: 1,
+    ancestors: ['item|example:root'],
+    ...(index % 2 === 0
+      ? {source: {id: `root.s.${index}.s`, kind: 'recipe', ref: [0, 1], recipe, direction: 'inputs', inputs: []}}
+      : {}),
+  }));
+  const root = {
+    id: 'root',
+    key: 'item|example:root',
+    amount: 1,
+    ancestors: [],
+    source: {
+      id: 'root.s',
+      kind: 'recipe',
+      ref: [0, 0],
+      recipe: {in: [], out: [[['item|example:root', 1]]]},
+      direction: 'inputs',
+      inputs,
+    },
+  };
+  const started = performance.now();
+  const {byproductCoverageByNode} = calculateTreeTotals(root, true);
+  assert.ok(performance.now() - started < 1000);
+  assert.equal(byproductCoverageByNode.size, 2000);
+  assert.ok([...byproductCoverageByNode.values()].every(({remainingAmount}) => remainingAmount === 0));
+});
+
+/** A recipe tree of made-up items, with every recipe open or each of them only once. */
+function treeOf(recipes, rootKey, {once = false} = {}) {
+  const opened = new Set();
+  const grow = (id, key, ingredient, ancestors) => {
+    const node = item(id, `item|test:${key}`, ingredient.amount, {...ingredient.options, ancestors});
+    const recipe = recipes[key];
+    if (!recipe || ancestors.includes(key)) return node;
+    if (once && opened.has(key)) {
+      node.deferredRecipeExpansion = {ref: [0, key]};
+      return node;
+    }
+    opened.add(key);
+    node.source = {
+      id: `${id}.s`,
+      kind: 'recipe',
+      ref: [0, key],
+      recipe: recipe.exported,
+      inputs: [],
+    };
+    node.source.inputs = recipe.ingredients.map((child, index) =>
+      grow(`${id}.s.${index}`, child.key, child, [...ancestors, key]),
+    );
+    return node;
+  };
+  return grow('root', rootKey, {amount: 1}, []);
+}
+
+const recipeFor = (key, makes, ingredients) => ({
+  exported: {out: [[[`item|test:${key}`, makes]]]},
+  ingredients: ingredients.map(([ingredient, amount, options = {}]) => ({
+    key: ingredient,
+    amount,
+    options,
+  })),
+});
+
+function calculate(root) {
+  return calculateTreeTotals(root, false, {
+    resolveDeferredRecipeSource: createDeferredRecipeSourceResolver(root, 'inputs'),
+  });
+}
+
+const amounts = totals => Object.fromEntries(totals.map(({key, amount}) => [key, amount]).sort());
+
+test('opening each recipe once asks for the same as opening it everywhere', () => {
+  for (let seed = 1; seed <= 150; seed += 1) {
+    let state = seed;
+    const random = below => {
+      state = (state * 48271) % 2147483647;
+      return state % below;
+    };
+    const count = 4 + random(9);
+    const recipes = Array.from({length: count}, (_, key) => {
+      const later = Array.from({length: count + 3 - key}, (__, offset) => key + 1 + offset);
+      const ingredients = Array.from({length: 1 + random(4)}, () => {
+        const kind = random(8);
+        const options =
+          kind === 0
+            ? {nonConsumed: true, retentionMode: 'reusable'}
+            : kind === 1
+              ? {nonConsumed: true, retentionMode: 'durability', retentionUses: 1 + random(5)}
+              : {};
+        return [later[random(later.length)], 1 + random(5), options];
+      });
+      return recipeFor(key, 1 + random(4), ingredients);
+    });
+
+    const everywhere = calculate(treeOf(recipes, 0));
+    const once = calculate(treeOf(recipes, 0, {once: true}));
+    const where = `with seed ${seed}`;
+    assert.deepEqual(amounts(once.inputs), amounts(everywhere.inputs), where);
+    assert.deepEqual(amounts(once.prerequisites), amounts(everywhere.prerequisites), where);
+    assert.deepEqual(amounts(once.byproducts), amounts(everywhere.byproducts), where);
+    assert.deepEqual(new Map(once.neededByItem), new Map(everywhere.neededByItem), where);
+  }
+});
+
+test('recipes that need each other come to an end when each is opened once', () => {
+  const root = treeOf(
+    {
+      engine: recipeFor('engine', 1, [['block', 2], ['ingot', 5]]),
+      block: recipeFor('block', 1, [['ingot', 9]]),
+      ingot: recipeFor('ingot', 9, [['block', 1]]),
+    },
+    'engine',
+    {once: true},
+  );
+  // The ingots' recipe is open where they are asked for on their own, and leads to the blocks.
+  const [block, ingot] = root.source.inputs;
+  const [ingotOfBlock] = block.source.inputs;
+  ingot.source = ingotOfBlock.source;
+  ingotOfBlock.source = undefined;
+  ingotOfBlock.deferredRecipeExpansion = {ref: [0, 'ingot']};
+  const [blockOfIngot] = ingot.source.inputs;
+  blockOfIngot.cyclic = undefined;
+  blockOfIngot.deferredRecipeExpansion = {ref: [0, 'block']};
+
+  const {inputs, neededByItem} = calculate(root);
+  assert.equal(inputs.length, 1);
+  assert.ok(inputs[0].amount > 0);
+  assert.ok(neededByItem.get('item|test:ingot') >= 5);
+});
+
+test('a tool is made once, however many recipes use it', () => {
+  const tool = {nonConsumed: true, retentionMode: 'reusable'};
+  const recipes = {
+    machine: recipeFor('machine', 1, [['plate', 4], ['gear', 2], ['hammer', 1, tool]]),
+    plate: recipeFor('plate', 1, [['ingot', 1], ['hammer', 1, tool]]),
+    gear: recipeFor('gear', 1, [['ingot', 4], ['hammer', 1, tool]]),
+    hammer: recipeFor('hammer', 1, [['ingot', 6], ['stick', 2]]),
+  };
+  for (const once of [false, true]) {
+    const {inputs, prerequisites, neededByItem} = calculate(treeOf(recipes, 'machine', {once}));
+    assert.deepEqual(amounts(inputs), {'item|test:ingot': 4 + 8 + 6, 'item|test:stick': 2});
+    assert.deepEqual(amounts(prerequisites), {'item|test:hammer': 1});
+    assert.equal(neededByItem.get('item|test:hammer'), 1);
+    assert.equal(neededByItem.get('item|test:plate'), 4);
+  }
+});
+
+test('a tool counts in the place where it is opened furthest', () => {
+  const hammer = (id, inputs) => ({
+    ...item(id, 'item|test:hammer', 1, {nonConsumed: true}),
+    ...(inputs ? {source: recipe(`${id}.s`, 'item|test:hammer', inputs)} : {}),
+  });
+  const recipe = (id, makes, inputs) => ({
+    id,
+    kind: 'recipe',
+    ref: ['test', 0],
+    recipe: {out: [[[makes, 1]]]},
+    inputs,
+  });
+  const iron = (id, amount, inputs) => ({
+    ...item(id, 'item|test:iron', amount),
+    ...(inputs ? {source: recipe(`${id}.s`, 'item|test:iron', inputs)} : {}),
+  });
+  const root = item('root', 'item|test:machine', 1, {
+    source: recipe('root.s', 'item|test:machine', [
+      hammer('first', [iron('first iron', 5)]),
+      hammer('second', [iron('second iron', 5, [item('ore', 'item|test:ore', 2)])]),
+      hammer('third'),
+    ]),
+  });
+  const totals = calculateTreeTotals(root);
+  assert.deepEqual(
+    totals.inputs.map(({key, amount}) => [key, amount]),
+    [['item|test:ore', 10]],
+  );
+  assert.deepEqual(
+    ['first iron', 'second iron', 'ore'].map(id => totals.requiredByNode.get(id)),
+    [5, 5, 10],
+  );
+  assert.equal(totals.neededByItem.get('item|test:iron'), 5);
+});
+
+test('what byproducts supply is not needed any more', () => {
+  const recipes = {
+    machine: recipeFor('machine', 1, [['plate', 1], ['slag', 3]]),
+    plate: recipeFor('plate', 1, [['ore', 2]]),
+  };
+  recipes.plate.exported.out.push([['item|test:slag', 2]]);
+  const root = treeOf(recipes, 'machine');
+  assert.equal(calculateTreeTotals(root, false).neededByItem.get('item|test:slag'), 3);
+  assert.equal(calculateTreeTotals(root, true).neededByItem.get('item|test:slag'), 1);
+});
+
+test('totals stay fast when recipes are opened once and used all over', () => {
+  // Every layer uses the next one twice: opened everywhere this would take 2^60 recipes.
+  const layers = 60;
+  const recipes = Array.from({length: layers}, (_, layer) =>
+    recipeFor(layer, 1, [[layer + 1, 1], [layer + 1, 1]]),
+  );
+  const root = treeOf(recipes, 0, {once: true});
+  const started = performance.now();
+  const {inputs} = calculate(root);
+  assert.ok(performance.now() - started < 200);
+  assert.deepEqual(amounts(inputs), {[`item|test:${layers}`]: 2 ** layers});
 });

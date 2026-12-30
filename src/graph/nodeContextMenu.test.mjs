@@ -14,10 +14,8 @@ test('flips away from the right and bottom viewport edges', () => {
     {x: 880, y: 680},
     {width: 900, height: 700},
   );
-  assert.equal(placement.left, 572);
-  assert.equal(placement.top, 252);
-  assert.equal(placement.width, 300);
-  assert.equal(placement.maxHeight, 440);
+  // It stands just above the pointer, however tall it turns out to be.
+  assert.deepEqual(placement, {left: 572, bottom: 28, width: 300, maxHeight: 664});
 });
 
 test('accounts for interface zoom and narrow viewports', () => {

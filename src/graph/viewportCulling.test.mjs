@@ -140,9 +140,20 @@ test('always recomputes when the zoom changes, which changes everything visible'
   assert.equal(shouldRecomputeCulling(base, {x: 0, y: 0, scale: 0.5}), true);
 });
 
-test('scales its threshold with the zoom, since a screen pixel covers less graph when zoomed in', () => {
-  const base = {x: 0, y: 0, scale: 4};
-  // At 4x, half the overscan is 480 screen pixels of travel.
-  assert.equal(shouldRecomputeCulling(base, {x: -300, y: 0, scale: 4}), false);
-  assert.equal(shouldRecomputeCulling(base, {x: -600, y: 0, scale: 4}), true);
+test('never lets a pan run off the drawn margin, and never redraws for a few pixels', () => {
+  const viewport = {w: 400, h: 300};
+  for (const scale of [0.12, 0.5, 1, 4]) {
+    // Nodes one screen pixel wide, side by side for well over the margin on the right.
+    const nodes = Array.from({length: 1200}, (_, index) =>
+      node(index === 0 ? 'root' : `n${index}`, index / scale, 10 / scale, 1 / scale, 1 / scale),
+    );
+    const graph = {nodes, edges: [], minX: 0, minY: 0, maxX: 1200 / scale, maxY: 20 / scale};
+    const base = {x: 0, y: 0, scale};
+    const drawn = new Set(visibleGraphElements(graph, base, viewport).nodes.map(({id}) => id));
+    let moved = 0;
+    while (!shouldRecomputeCulling(base, {x: -moved, y: 0, scale})) moved += 1;
+    assert.ok(moved >= 60, `redrew after ${moved}px at ${scale}x`);
+    const onScreen = visibleGraphElements(graph, {x: 1 - moved, y: 0, scale}, viewport, 0).nodes;
+    assert.ok(onScreen.every(({id}) => drawn.has(id)), `ran off the margin at ${scale}x`);
+  }
 });

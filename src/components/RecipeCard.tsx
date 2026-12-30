@@ -373,7 +373,7 @@ const styles = StyleSheet.create({
     borderColor: theme.accent,
     borderWidth: 1,
     borderRadius: 6,
-    backgroundColor: '#1c2b22',
+    backgroundColor: theme.accentPanel,
     paddingHorizontal: 7,
     paddingVertical: 4,
     marginBottom: 7,

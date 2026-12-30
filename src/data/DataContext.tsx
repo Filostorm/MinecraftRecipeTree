@@ -12,7 +12,6 @@ import {
   RecipeIndex,
   RecipeRef,
   ShardedJsonDescriptor,
-  ShardedJsonPart,
 } from '../types';
 import type {DatasetDescriptor} from './datasetCatalog';
 import {normalizeCatalogItemNames} from './catalogPresentation';
@@ -24,8 +23,6 @@ import {
   isExactGtnhDatasetAttribution,
   isExactGtnhVisualAssetsPolicy,
 } from './datasetAttribution';
-import {requireRecipeStructure} from './recipeStructure';
-import {applyLegacyRecipeStructures} from './legacyRecipeStructures';
 import {
   datasetIdentityFromManifest,
   isDatasetPublicationId,
@@ -37,177 +34,48 @@ import {
   type ItemIconLoadFailure,
 } from './itemIconDiagnostics';
 import {
-  PREVIEW_MAX_CATEGORY_BYTES,
-  RecipePreviewCategoryDocument,
-  RecipePreviewEntry,
   RecipePreviewManifest,
   isCanonicalRecipePreviewImagePath,
   previewAssetUrl,
-  recipePreviewImagePath,
-  requirePreviewEntries,
-  requireRecipePreviewCategory,
   requireRecipePreviewManifest,
-  selectRecipePreviewEntries,
   versionPreviewUrl,
 } from './previewAssets';
-import {
-  catalogVisualReferenceCounts,
-  recipeVisualReferenceIndices,
-  shouldFetchRecipePreviewSidecar,
-} from './publicationRights';
+import {catalogVisualReferenceCounts, shouldFetchRecipePreviewSidecar} from './publicationRights';
 import {
   isMetaRecipeCategory,
   isRepairRecipeCategory,
   isSecondaryRecipeCategory,
 } from './recipeCategories';
-import {applyRecipeStageMetadata} from './recipeStages';
-import {reconstructLegacyReplaceableInputs} from './legacyReplaceableInputs';
-import {promoteReturnedRecipeIngredients} from './returnedRecipeIngredients';
-import {hasGeneratedProjecteEmcPreview} from './projecteEmc';
-import {RecipeSessionCache, recipeSessionCacheKey} from './recipeSessionCache';
+import {createRecipeLoader, type RecipeDocument} from './recipeLoader';
+import {isLocalPackExportUrl, runtimeDocumentByteLimit} from './runtimeDocumentLimits';
 import {
-  MAX_NETWORK_DOCUMENT_BYTES,
-  isLocalPackExportUrl,
-  runtimeDocumentByteLimit,
-} from './runtimeDocumentLimits';
+  MAX_SHARD_BYTES,
+  SHARDED_JSON_FORMAT,
+  hasExactKeys,
+  isNonnegativeSafeInteger,
+  isPositiveSafeInteger,
+  isRecord,
+  isSafeShardPath,
+  parseShardedDescriptor,
+} from './shardedJson';
 import {readLocalDatasetDocument} from './localDatasetDocument';
 import {
   readCachedPublishedDocument,
   writeCachedPublishedDocument,
 } from './publishedDatasetCache';
 import {localDatasetVisualUri} from './localDatasetVisual';
-import {ExportHttpError, fetchDatasetText, isPublicationConflict, loadCachedDocument, RECIPE_DOCUMENT_TIMEOUT_MS} from './datasetRequest';
+import {
+  ExportHttpError,
+  RECIPE_DOCUMENT_TIMEOUT_MS,
+  fetchDatasetText,
+  isPublicationConflict,
+} from './datasetRequest';
 
-const SHARDED_JSON_FORMAT = 'mrt-sharded-json-v1';
-const MAX_SHARD_BYTES = MAX_NETWORK_DOCUMENT_BYTES;
-const MAX_RECIPE_PART_CACHE_BYTES = 32 * 1024 * 1024;
-const MAX_RECIPE_PART_CACHE_ENTRIES = 8;
-const MAX_PREVIEW_METADATA_CACHE_BYTES = 8 * 1024 * 1024;
-const MAX_PREVIEW_METADATA_CACHE_ENTRIES = 32;
 const UTF8_ENCODER = new TextEncoder();
 const PACKED_IMAGE_ROUTE = /^assets\/s\/(\d+)-(\d+)-(\d+)\.webp$/;
 const RECIPE_IMAGE_INVENTORY_FORMAT = 'mrt-recipe-image-inventory-v1';
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const QUALITY_PROFILE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9.]+)*$/;
-
-interface BoundedJsonDocument {
-  value: unknown;
-  bytes: number;
-}
-
-interface RecipePartCacheEntry {
-  bytes: number;
-  promise: Promise<Recipe[]>;
-}
-
-class RecipePartCache {
-  private readonly entries = new Map<string, RecipePartCacheEntry>();
-  private retainedBytes = 0;
-
-  clear(): void {
-    this.entries.clear();
-    this.retainedBytes = 0;
-  }
-
-  getOrLoad(key: string, bytes: number, loader: () => Promise<Recipe[]>): Promise<Recipe[]> {
-    const cached = this.entries.get(key);
-    if (cached) {
-      if (cached.bytes !== bytes) {
-        throw new Error(
-          `Recipe shard ${key} was requested with conflicting byte lengths ` +
-            `(${cached.bytes} and ${bytes}).`,
-        );
-      }
-      // Map insertion order is the LRU order.
-      this.entries.delete(key);
-      this.entries.set(key, cached);
-      return cached.promise;
-    }
-
-    const entry = {} as RecipePartCacheEntry;
-    entry.bytes = bytes;
-    entry.promise = loader().catch(error => {
-      if (this.entries.get(key) === entry) {
-        this.entries.delete(key);
-        this.retainedBytes -= entry.bytes;
-      }
-      throw error;
-    });
-    this.entries.set(key, entry);
-    this.retainedBytes += bytes;
-
-    while (
-      this.entries.size > MAX_RECIPE_PART_CACHE_ENTRIES ||
-      this.retainedBytes > MAX_RECIPE_PART_CACHE_BYTES
-    ) {
-      const oldestKey = this.entries.keys().next().value as string | undefined;
-      if (oldestKey === undefined) break;
-      const oldest = this.entries.get(oldestKey)!;
-      this.entries.delete(oldestKey);
-      this.retainedBytes -= oldest.bytes;
-    }
-    return entry.promise;
-  }
-}
-
-interface BoundedPromiseCacheEntry<T> {
-  bytes: number;
-  promise: Promise<T>;
-}
-
-class BoundedPromiseCache<T> {
-  private readonly entries = new Map<string, BoundedPromiseCacheEntry<T>>();
-  private retainedBytes = 0;
-
-  constructor(
-    private readonly maxEntries: number,
-    private readonly maxBytes: number,
-  ) {}
-
-  clear(): void {
-    this.entries.clear();
-    this.retainedBytes = 0;
-  }
-
-  getOrLoad(key: string, bytes: number, loader: () => Promise<T>): Promise<T> {
-    const cached = this.entries.get(key);
-    if (cached) {
-      if (cached.bytes !== bytes) {
-        throw new Error(
-          `Preview metadata ${key} was requested with conflicting byte budgets ` +
-            `(${cached.bytes} and ${bytes}).`,
-        );
-      }
-      this.entries.delete(key);
-      this.entries.set(key, cached);
-      return cached.promise;
-    }
-
-    const entry = {} as BoundedPromiseCacheEntry<T>;
-    entry.bytes = bytes;
-    entry.promise = loader().catch(error => {
-      if (this.entries.get(key) === entry) {
-        this.entries.delete(key);
-        this.retainedBytes -= entry.bytes;
-      }
-      throw error;
-    });
-    this.entries.set(key, entry);
-    this.retainedBytes += bytes;
-    while (this.entries.size > this.maxEntries || this.retainedBytes > this.maxBytes) {
-      const oldestKey = this.entries.keys().next().value as string | undefined;
-      if (oldestKey === undefined) break;
-      const oldest = this.entries.get(oldestKey)!;
-      this.entries.delete(oldestKey);
-      this.retainedBytes -= oldest.bytes;
-    }
-    return entry.promise;
-  }
-}
-
-type RecipeDocument =
-  | {kind: 'inline'; url: string; cacheKey: string; bytes: number; count: number}
-  | {kind: 'sharded'; descriptor: ShardedJsonDescriptor};
 
 /**
  * Vanilla rewards emitted by entity death code instead of the entity loot table.
@@ -264,7 +132,7 @@ async function fetchBoundedJson(
   url: string,
   expectedBytes?: number,
   timeoutMs?: number,
-): Promise<BoundedJsonDocument> {
+): Promise<RecipeDocument> {
   const local = await readLocalDatasetDocument(url);
   let source: string;
   let bytes: number;
@@ -303,135 +171,6 @@ async function fetchBoundedJson(
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(`Invalid JSON from ${url}: ${detail}`);
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isNonnegativeSafeInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
-function isPositiveSafeInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) > 0;
-}
-
-function isSafeShardPath(value: unknown): value is string {
-  if (typeof value !== 'string' || !value.endsWith('.json') || value.startsWith('/')) {
-    return false;
-  }
-  if (value.includes('\\') || value.includes('?') || value.includes('#')) return false;
-  const segments = value.split('/');
-  return (
-    segments.every(
-      segment =>
-        segment.length > 0 &&
-        segment !== '.' &&
-        segment !== '..' &&
-        /^[A-Za-z0-9._-]+$/.test(segment),
-    ) && segments.length > 1
-  );
-}
-
-function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
-  const actual = Object.keys(value).sort();
-  const sortedExpected = [...expected].sort();
-  return (
-    actual.length === sortedExpected.length &&
-    actual.every((key, index) => key === sortedExpected[index])
-  );
-}
-
-function looksLikeShardedDescriptor(value: unknown): value is Record<string, unknown> {
-  return (
-    isRecord(value) &&
-    (value.format === SHARDED_JSON_FORMAT ||
-      ('parts' in value && ('kind' in value || 'count' in value)))
-  );
-}
-
-function parseShardedDescriptor(
-  value: unknown,
-  kind: 'array' | 'object',
-  url: string,
-): ShardedJsonDescriptor | null {
-  if (!looksLikeShardedDescriptor(value)) return null;
-  if (
-    !hasExactKeys(value, ['format', 'kind', 'count', 'parts']) ||
-    value.format !== SHARDED_JSON_FORMAT ||
-    value.kind !== kind ||
-    !isNonnegativeSafeInteger(value.count) ||
-    !Array.isArray(value.parts)
-  ) {
-    throw new Error(
-      `Invalid export document ${url}: expected an exact ${SHARDED_JSON_FORMAT} ` +
-        `${kind} descriptor.`,
-    );
-  }
-  if ((value.count === 0) !== (value.parts.length === 0)) {
-    throw new Error(
-      `Invalid export descriptor ${url}: empty documents must have zero parts and ` +
-        `non-empty documents must enumerate their parts.`,
-    );
-  }
-  if (value.parts.length > 10_000) {
-    throw new Error(`Invalid export descriptor ${url}: too many shard parts.`);
-  }
-
-  const parts: ShardedJsonPart[] = [];
-  const seenPaths = new Set<string>();
-  let expectedStart = 0;
-  let totalCount = 0;
-  for (const [partIndex, candidate] of value.parts.entries()) {
-    const expectedKeys = kind === 'array'
-      ? ['path', 'start', 'count', 'bytes']
-      : ['path', 'count', 'bytes'];
-    if (
-      !isRecord(candidate) ||
-      !hasExactKeys(candidate, expectedKeys) ||
-      !isSafeShardPath(candidate.path) ||
-      !isPositiveSafeInteger(candidate.count) ||
-      !isPositiveSafeInteger(candidate.bytes) ||
-      candidate.bytes > MAX_SHARD_BYTES
-    ) {
-      throw new Error(
-        `Invalid export descriptor ${url}: shard part ${partIndex} has malformed metadata.`,
-      );
-    }
-    if (seenPaths.has(candidate.path)) {
-      throw new Error(
-        `Invalid export descriptor ${url}: shard path ${candidate.path} is repeated.`,
-      );
-    }
-    seenPaths.add(candidate.path);
-    if (kind === 'array') {
-      if (!isNonnegativeSafeInteger(candidate.start) || candidate.start !== expectedStart) {
-        throw new Error(
-          `Invalid export descriptor ${url}: array part ${partIndex} must start at ` +
-            `${expectedStart}.`,
-        );
-      }
-      expectedStart += candidate.count;
-    }
-    totalCount += candidate.count;
-    if (!Number.isSafeInteger(totalCount)) {
-      throw new Error(`Invalid export descriptor ${url}: shard counts overflow.`);
-    }
-    parts.push({
-      path: candidate.path,
-      ...(kind === 'array' ? {start: candidate.start as number} : {}),
-      count: candidate.count,
-      bytes: candidate.bytes,
-    });
-  }
-  if (totalCount !== value.count || (kind === 'array' && expectedStart !== value.count)) {
-    throw new Error(
-      `Invalid export descriptor ${url}: parts contain ${totalCount} entries, ` +
-        `expected ${value.count}.`,
-    );
-  }
-  return {format: SHARDED_JSON_FORMAT, kind, count: value.count, parts};
 }
 
 function partUrl(base: string, path: string, datasetIdentity: string): string {
@@ -558,24 +297,6 @@ async function loadObjectDescriptor<T>(
     );
   }
   return result;
-}
-
-function requireRecipeArray(value: unknown, count: number, url: string): Recipe[] {
-  if (!Array.isArray(value) || value.length !== count || !value.every(isRecord)) {
-    throw new Error(
-      `Invalid recipe document ${url}: expected ${count} recipe objects.`,
-    );
-  }
-  return value.map((recipe, recipeIndex) => {
-    const typed = recipe as Recipe;
-    if (typed.structure !== undefined) {
-      typed.structure = requireRecipeStructure(
-        typed.structure,
-        `${url} recipe ${recipeIndex}.structure`,
-      );
-    }
-    return typed;
-  });
 }
 
 function isManifestCounts(value: unknown): boolean {
@@ -747,22 +468,6 @@ function requireStructuredDataOnlyCatalog(
   throw error;
 }
 
-function requireStructuredDataOnlyRecipes(
-  recipes: Recipe[],
-  label: string,
-): Recipe[] {
-  const visualRecipeIndices = recipeVisualReferenceIndices(recipes);
-  if (visualRecipeIndices.length === 0) return recipes;
-  const error = new Error(
-    `${label} violates ${GTNH_STRUCTURED_DATA_ONLY_POLICY}: ` +
-      `${visualRecipeIndices.length} recipe records contain exported preview references.`,
-  );
-  console.error(error.message, {
-    recipeIndices: visualRecipeIndices.slice(0, 20),
-  });
-  throw error;
-}
-
 function isExactManifestPublicationPolicy(value: Record<string, unknown>): boolean {
   const gtnh = value.profile === GTNH_1710_DATASET_PROFILE;
   const visualAssets = isRecord(value.web) ? value.web.visualAssets : undefined;
@@ -891,8 +596,13 @@ export interface Data {
   imageUrl(rel?: string): string | undefined;
   /** Report an item asset transport/decoder failure through the dataset-scoped bounded logger. */
   reportItemIconFailure(failure: ItemIconLoadFailure): void;
-  /** Load exactly the recipe shards needed by the requested category/index references. */
+  /** Load several recipes, or fail as a whole. A failure is logged. */
   getRecipes(refs: readonly RecipeRef[]): Promise<Recipe[]>;
+  /**
+   * Load one recipe, sharing the files that other recipes are already waiting for. Failures are
+   * left for the caller to report, because a large tree asks for thousands of recipes this way.
+   */
+  getRecipe(ref: RecipeRef): Promise<Recipe>;
   /** Read a recently resolved recipe without starting another asynchronous load. */
   getCachedRecipe(ref: RecipeRef): Recipe | undefined;
 }
@@ -938,33 +648,11 @@ export function DataProvider({
   previewBase: string;
 }) {
   const [state, setState] = useState<LoadState>({status: 'loading', step: 'manifest.json'});
-  const recipeDocumentCache = useRef(new Map<number, Promise<RecipeDocument>>());
-  const recipePartCache = useRef(new RecipePartCache());
-  const recipeSessionCache = useRef(new RecipeSessionCache());
-  const previewCategoryCache = useRef(
-    new BoundedPromiseCache<RecipePreviewCategoryDocument>(
-      MAX_PREVIEW_METADATA_CACHE_ENTRIES,
-      MAX_PREVIEW_METADATA_CACHE_BYTES,
-    ),
-  );
-  const previewPartCache = useRef(
-    new BoundedPromiseCache<RecipePreviewEntry[]>(
-      MAX_PREVIEW_METADATA_CACHE_ENTRIES,
-      MAX_PREVIEW_METADATA_CACHE_BYTES,
-    ),
-  );
-  const missingPreviewDiagnostics = useRef(new Set<string>());
   const absentItemIconSummaryDataset = useRef<string | null>(null);
   const indexLoadPromise = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     let alive = true;
-    recipeDocumentCache.current.clear();
-    recipePartCache.current.clear();
-    recipeSessionCache.current.clear();
-    previewCategoryCache.current.clear();
-    previewPartCache.current.clear();
-    missingPreviewDiagnostics.current.clear();
     absentItemIconSummaryDataset.current = null;
     indexLoadPromise.current = null;
     (async () => {
@@ -1320,353 +1008,32 @@ export function DataProvider({
           }
         });
 
-        const getRecipeDocument = (catIdx: number): Promise<RecipeDocument> =>
-          loadCachedDocument(recipeDocumentCache.current, catIdx, async () => {
-            const category = categories[catIdx];
-            if (!category) {
-              throw new Error(`Recipe index requested unknown category ${catIdx}.`);
-            }
-            if (!isNonnegativeSafeInteger(category.count)) {
-              throw new Error(`Recipe category ${category.id} has an invalid declared count.`);
-            }
-            const recipesUrl = versionExportUrl(
-              `${base}/${category.dir}/recipes.json`,
-              datasetIdentity,
-            );
-            const {value, bytes} = await fetchBoundedJson(recipesUrl, undefined, RECIPE_DOCUMENT_TIMEOUT_MS);
-            const descriptor = parseShardedDescriptor(value, 'array', recipesUrl);
-            if (descriptor) {
-              if (descriptor.count !== category.count) {
-                throw new Error(
-                  `Recipe descriptor ${recipesUrl} contains ${descriptor.count} entries; ` +
-                    `category metadata declares ${category.count}.`,
-                );
-              }
-              return {kind: 'sharded', descriptor};
-            }
-            if (!Array.isArray(value)) {
-              throw new Error(
-                `Invalid export document ${recipesUrl}: expected a legacy recipe array or ` +
-                  `a sharded-array descriptor.`,
-              );
-            }
-            const recipes = await applyLegacyRecipeStructures(
-              requireRecipeArray(value, category.count, recipesUrl),
-              datasetIdentity,
-              category,
-            );
-            if (structuredDataOnly) {
-              requireStructuredDataOnlyRecipes(recipes, recipesUrl);
-            }
-            const cacheKey = `${datasetIdentity}:inline:${category.dir}`;
-            // Inline documents are the explicit small-document schema. Retain them in the same
-            // bounded cache as shards so visiting many categories cannot accumulate every list.
-            void recipePartCache.current.getOrLoad(cacheKey, bytes, () => Promise.resolve(recipes));
-            return {kind: 'inline', url: recipesUrl, cacheKey, bytes, count: category.count};
-          });
-
-        const getCategoryRecipeSelection = async (
-          catIdx: number,
-          requestedIndices: ReadonlySet<number>,
-        ): Promise<Map<number, Recipe>> => {
-          const document = await getRecipeDocument(catIdx);
-          const selected = new Map<number, Recipe>();
-          if (document.kind === 'inline') {
-            const recipes = await recipePartCache.current.getOrLoad(
-              document.cacheKey,
-              document.bytes,
-              async () => {
-                const {value} = await fetchBoundedJson(document.url, document.bytes, RECIPE_DOCUMENT_TIMEOUT_MS);
-                const recipes = requireRecipeArray(value, document.count, document.url);
-                return structuredDataOnly
-                  ? requireStructuredDataOnlyRecipes(recipes, document.url)
-                  : recipes;
-              },
-            );
-            for (const recipeIdx of requestedIndices) {
-              const recipe = recipes[recipeIdx];
-              if (!recipe) {
-                throw new Error(
-                  `Recipe reference ${catIdx}:${recipeIdx} is outside its inline document.`,
-                );
-              }
-              selected.set(recipeIdx, recipe);
-            }
-            return selected;
-          }
-
-          const requestsByPath = new Map<
-            string,
-            {part: ShardedJsonPart; recipeIndices: number[]}
-          >();
-          for (const recipeIdx of requestedIndices) {
-            const part = document.descriptor.parts.find(candidate => {
-              const start = candidate.start!;
-              return recipeIdx >= start && recipeIdx < start + candidate.count;
-            });
-            if (!part) {
-              throw new Error(
-                `Recipe reference ${catIdx}:${recipeIdx} is not covered by its shard descriptor.`,
-              );
-            }
-            const request = requestsByPath.get(part.path) ?? {part, recipeIndices: []};
-            request.recipeIndices.push(recipeIdx);
-            requestsByPath.set(part.path, request);
-          }
-
-          await Promise.all(
-            [...requestsByPath.values()].map(async ({part, recipeIndices}) => {
-              const shardUrl = partUrl(base, part.path, datasetIdentity);
-              const recipes = await recipePartCache.current.getOrLoad(
-                `${datasetIdentity}:${part.path}`,
-                part.bytes,
-                async () => {
-                  const {value} = await fetchBoundedJson(shardUrl, part.bytes, RECIPE_DOCUMENT_TIMEOUT_MS);
-                  if (
-                    !Array.isArray(value) ||
-                    value.length !== part.count ||
-                    !value.every(isRecord)
-                  ) {
-                    throw new Error(
-                      `Invalid recipe shard ${shardUrl}: expected ${part.count} recipe objects.`,
-                    );
-                  }
-                  const recipes = value as unknown as Recipe[];
-                  return structuredDataOnly
-                    ? requireStructuredDataOnlyRecipes(recipes, shardUrl)
-                    : recipes;
-                },
-              );
-              for (const recipeIdx of recipeIndices) {
-                const recipe = recipes[recipeIdx - part.start!];
-                if (!recipe) {
-                  throw new Error(
-                    `Recipe shard ${shardUrl} omitted requested reference ` +
-                      `${catIdx}:${recipeIdx}.`,
-                  );
+        const recipeLoader = createRecipeLoader({
+          descriptor,
+          categories,
+          itemsByKey,
+          structuredDataOnly,
+          exportUrl: path => partUrl(base, path, datasetIdentity),
+          previews:
+            previewBase && previewManifest
+              ? {
+                  manifest: previewManifest,
+                  url: path =>
+                    versionPreviewUrl(
+                      `${previewBase}/${path}`,
+                      datasetIdentity,
+                      previewManifest.assetSetId,
+                    ),
                 }
-                selected.set(recipeIdx, recipe);
-              }
-            }),
-          );
-          return selected;
-        };
-
-        const getPreviewCategoryDocument = (
-          catIdx: number,
-        ): Promise<RecipePreviewCategoryDocument> => {
-          if (!previewBase || !previewManifest) {
-            return Promise.reject(
-              new Error('External recipe previews were requested without a validated sidecar.'),
-            );
-          }
-          const category = categories[catIdx];
-          if (!category) {
-            return Promise.reject(
-              new Error(`Recipe preview requested unknown category ${catIdx}.`),
-            );
-          }
-          const path = `categories/${String(catIdx).padStart(3, '0')}.json`;
-          const url = versionPreviewUrl(
-            `${previewBase}/${path}`,
-            datasetIdentity,
-            previewManifest.assetSetId,
-          );
-          return previewCategoryCache.current.getOrLoad(
-            `${datasetIdentity}:${path}`,
-            PREVIEW_MAX_CATEGORY_BYTES,
-            () => fetchBoundedJson(url, undefined, RECIPE_DOCUMENT_TIMEOUT_MS).then(({value, bytes}) => {
-              if (bytes > PREVIEW_MAX_CATEGORY_BYTES) {
-                throw new Error(
-                  `Recipe-preview category ${url} is ${bytes} bytes, above the ` +
-                    `${PREVIEW_MAX_CATEGORY_BYTES}-byte sidecar contract.`,
-                );
-              }
-              return requireRecipePreviewCategory(
-                value,
-                catIdx,
-                category.id,
-                category.count,
-                url,
-                previewManifest.packs,
-              );
-            }),
-          );
-        };
-
-        const getPreviewPart = (
-          path: string,
-          start: number,
-          count: number,
-          bytes: number,
-        ): Promise<RecipePreviewEntry[]> => {
-          if (!previewBase || !previewManifest) {
-            return Promise.reject(
-              new Error('Recipe-preview metadata was requested without a validated sidecar.'),
-            );
-          }
-          const cacheKey = `${datasetIdentity}:${path}`;
-          const url = versionPreviewUrl(
-            `${previewBase}/${path}`,
-            datasetIdentity,
-            previewManifest.assetSetId,
-          );
-          return previewPartCache.current.getOrLoad(cacheKey, bytes, () =>
-            fetchBoundedJson(url, bytes, RECIPE_DOCUMENT_TIMEOUT_MS)
-              .then(({value}) =>
-                requirePreviewEntries(value, count, url, previewManifest.packs),
-              )
-              .catch(error => {
-                console.error('Required recipe-preview metadata shard failed.', {
-                  path,
-                  start,
-                  count,
-                  error,
-                });
-                throw error;
-              }),
-          );
-        };
-
-        const getCategoryPreviewSelection = async (
-          catIdx: number,
-          requestedIndices: ReadonlySet<number>,
-        ): Promise<Map<number, RecipePreviewEntry>> => {
-          const document = await getPreviewCategoryDocument(catIdx);
-          return selectRecipePreviewEntries(
-            document,
-            requestedIndices,
-            part => getPreviewPart(part.path, part.start, part.count, part.bytes),
-          );
-        };
-
-        const loadRecipeBatch = async (refs: readonly RecipeRef[]): Promise<Recipe[]> => {
-          const indicesByCategory = new Map<number, Set<number>>();
-          for (const ref of refs) {
-            if (
-              !Array.isArray(ref) ||
-              ref.length !== 2 ||
-              !isNonnegativeSafeInteger(ref[0]) ||
-              !isNonnegativeSafeInteger(ref[1])
-            ) {
-              throw new Error(`Recipe access received a malformed reference: ${String(ref)}.`);
-            }
-            const category = categories[ref[0]];
-            if (!category || !isNonnegativeSafeInteger(category.count) || ref[1] >= category.count) {
-              throw new Error(`Recipe access received an out-of-range reference ${ref[0]}:${ref[1]}.`);
-            }
-            const indices = indicesByCategory.get(ref[0]) ?? new Set<number>();
-            indices.add(ref[1]);
-            indicesByCategory.set(ref[0], indices);
-          }
-
-          const [recipeSelections, previewSelections] = await Promise.all([
-            Promise.all(
-              [...indicesByCategory.entries()].map(async ([catIdx, indices]) => [
-                catIdx,
-                await getCategoryRecipeSelection(catIdx, indices),
-              ] as const),
-            ),
-            previewManifest
-              ? Promise.all(
-                  [...indicesByCategory.entries()].map(async ([catIdx, indices]) => [
-                    catIdx,
-                    await getCategoryPreviewSelection(catIdx, indices),
-                  ] as const),
-                )
-              : Promise.resolve(null),
-          ]);
-          const selectedByCategory = new Map<number, Map<number, Recipe>>(recipeSelections);
-          const previewsByCategory = previewSelections
-            ? new Map<number, Map<number, RecipePreviewEntry>>(previewSelections)
-            : null;
-          return refs.map(([catIdx, recipeIdx]) => {
-            const selectedRecipe = selectedByCategory.get(catIdx)?.get(recipeIdx);
-            if (!selectedRecipe) {
-              throw new Error(`Recipe access did not resolve reference ${catIdx}:${recipeIdx}.`);
-            }
-            const recipe = promoteReturnedRecipeIngredients(
-              reconstructLegacyReplaceableInputs(
-                applyRecipeStageMetadata(selectedRecipe, descriptor),
-                categories[catIdx],
-                descriptor.minecraftVersion,
-                itemsByKey,
-              ),
-            );
-            if (previewsByCategory) {
-              if (!previewsByCategory.get(catIdx)?.has(recipeIdx)) {
-                throw new Error(
-                  `Recipe-preview access did not resolve reference ${catIdx}:${recipeIdx}.`,
-                );
-              }
-              if (recipe.img) {
-                throw new Error(
-                  `Core recipe ${catIdx}:${recipeIdx} unexpectedly contains an image while its ` +
-                    'external preview sidecar is active.',
-                );
-              }
-              const preview = previewsByCategory.get(catIdx)!.get(recipeIdx)!;
-              if (preview) {
-                return {
-                  ...recipe,
-                  img: recipePreviewImagePath(preview),
-                  w: preview[3],
-                  h: preview[4],
-                };
-              }
-              if (hasGeneratedProjecteEmcPreview(recipe, categories[catIdx].id)) {
-                const generatedKey = `generated:${catIdx}`;
-                if (!missingPreviewDiagnostics.current.has(generatedKey)) {
-                  missingPreviewDiagnostics.current.add(generatedKey);
-                  console.info(
-                    'ProjectE EMC recipes use generated conversion previews; no JEI screenshot is expected.',
-                    {datasetIdentity, categoryId: categories[catIdx].id},
-                  );
-                }
-                return recipe;
-              }
-              const missingKey = `${catIdx}:${recipeIdx}`;
-              if (!missingPreviewDiagnostics.current.has(missingKey)) {
-                missingPreviewDiagnostics.current.add(missingKey);
-                console.error(
-                  'JEI layout preview is unavailable because the exporter did not produce one; ' +
-                    'the structured recipe remains visible.',
-                  {datasetIdentity, categoryId: categories[catIdx].id,
-                    categoryIndex: catIdx, recipeIndex: recipeIdx, recipeId: recipe.id},
-                );
-              }
-            }
-            return recipe;
-          });
-        };
-
-        const getRecipes = async (refs: readonly RecipeRef[]): Promise<Recipe[]> => {
-          const resolved = new Array<Recipe>(refs.length);
-          const missingByKey = new Map<string, {ref: RecipeRef; positions: number[]}>();
-          refs.forEach((ref, position) => {
-            const cached = recipeSessionCache.current.get(ref);
-            if (cached) {
-              resolved[position] = cached;
-              return;
-            }
-            const key = recipeSessionCacheKey(ref);
-            const missing = missingByKey.get(key) ?? {ref, positions: []};
-            missing.positions.push(position);
-            missingByKey.set(key, missing);
-          });
-
-          const missing = [...missingByKey.values()];
-          if (missing.length > 0) {
-            const loaded = await loadRecipeBatch(missing.map(entry => entry.ref));
-            missing.forEach((entry, index) => {
-              const recipe = loaded[index];
-              recipeSessionCache.current.set(entry.ref, recipe);
-              entry.positions.forEach(position => {
-                resolved[position] = recipe;
-              });
-            });
-          }
-          return resolved;
+              : null,
+          fetchDocument: (url, expectedBytes) =>
+            fetchBoundedJson(url, expectedBytes, RECIPE_DOCUMENT_TIMEOUT_MS),
+        });
+        // A failed branch must remain retryable without unmounting the whole pack. Only a
+        // rejected publication identity invalidates every loaded recipe.
+        const reportRejectedPublication = (error: unknown): never => {
+          if (alive && isPublicationConflict(error)) setState(exportLoadErrorState(error, base));
+          throw error;
         };
 
         let loadedIndex: RecipeIndex | null = indexDescriptor ? null : initialIndex;
@@ -1803,18 +1170,16 @@ export function DataProvider({
             );
           },
           reportItemIconFailure: failure => itemIconFailureReporter.report(failure),
-          getCachedRecipe: ref => recipeSessionCache.current.peek(ref),
+          getCachedRecipe: recipeLoader.peek,
+          getRecipe: ref => recipeLoader.getRecipe(ref).catch(reportRejectedPublication),
           getRecipes: refs =>
-            getRecipes(refs).catch(error => {
+            recipeLoader.getRecipes(refs).catch(error => {
               console.error('Required recipe references could not be loaded.', {
                 referenceCount: refs.length,
                 references: refs.slice(0, 40),
                 error,
               });
-              // A failed branch must remain retryable without unmounting the whole pack.
-              // Only a rejected publication identity invalidates every loaded recipe.
-              if (alive && isPublicationConflict(error)) setState(exportLoadErrorState(error, base));
-              throw error;
+              return reportRejectedPublication(error);
             }),
         };
         setState({status: 'ready', data});

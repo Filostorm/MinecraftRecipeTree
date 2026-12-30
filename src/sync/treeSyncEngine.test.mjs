@@ -411,3 +411,32 @@ test('checks slow down when idle or offline', () => {
   assert.equal(livePollDelay('idle', 11 * 60_000), 60_000);
   assert.equal(livePollDelay('offline', 0), 60_000);
 });
+
+test('a tree too large for the account stays queued without holding up the others', async () => {
+  const {device, sql, network} = account();
+  const {engine, changes} = device('web');
+  const large = randomUUID();
+  const small = randomUUID();
+  const children = count => Array.from({length: count}, (_, index) => ['a', index]);
+  engine.noteLocal(large, tree('item|creative_tank', [['a'], ...children(2048)]));
+  engine.noteLocal(small, tree('item|piston'));
+  await engine.sync();
+  const state = engine.getState();
+  assert.equal(state.status, 'idle');
+  assert.match(state.message, /too large to sync/u);
+  assert.equal(engine.hasPending(large), true, 'still unsynced work, so nothing may replace it');
+  assert.equal(engine.hasPending(small), false);
+  assert.deepEqual(state.trees.map(entry => entry.id), [small]);
+
+  // Waiting for an edit is not worth announcing or uploading on every check.
+  const before = {changes: changes.count, requests: network.requests};
+  await engine.poll();
+  assert.equal(changes.count, before.changes);
+  assert.equal(network.requests, before.requests + 1);
+
+  // The server's own limit is the same one, so a tree exactly at it goes through.
+  engine.noteLocal(large, tree('item|creative_tank', [['a'], ...children(2047)]));
+  await engine.sync();
+  assert.deepEqual([engine.getState().message, engine.hasPending(large)], [null, false]);
+  sql.close();
+});

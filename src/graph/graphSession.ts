@@ -2,13 +2,18 @@ import type {DatasetDescriptor} from '../data/datasetCatalog';
 import type {IngredientSelections} from '../data/ingredientAlternativeSelection';
 import type {RecipeRef} from '../types';
 import type {GraphDirection} from './direction';
+import {copyRecipeExpansion} from './expansionOwnership.ts';
 import type {ItemTreeNode, SourceTreeNode} from './model';
 
 const GRAPH_SESSION_VERSION = 2;
 const MAX_ITEM_KEY_LENGTH = 512;
 const MAX_SOURCE_ID_LENGTH = 512;
 const MAX_TREE_DEPTH = 64;
-export const MAX_GRAPH_SESSION_SELECTIONS = 2048;
+/**
+ * What this device will save. Larger than the 2,048 recipes an account or a Minecraft mod accepts,
+ * so a tree that has outgrown those still comes back here.
+ */
+export const MAX_GRAPH_SESSION_SELECTIONS = 8192;
 
 export type StoredGraphSource =
   | {
@@ -272,14 +277,7 @@ export function parseGraphSession(raw: string): GraphSession {
 function storedSourceFromNode(source: SourceTreeNode): StoredGraphSource {
   if (source.kind === 'recipe') {
     if (!source.ref) throw new Error(`Expanded recipe source ${source.id} has no recipe reference.`);
-    return {
-      kind: 'recipe',
-      ref: [...source.ref] as RecipeRef,
-      ...(source.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
-      ...(source.ingredientSelections
-        ? {ingredientSelections: {...source.ingredientSelections}}
-        : {}),
-    };
+    return {kind: 'recipe', ...copyRecipeExpansion({...source, ref: source.ref})};
   }
   if (source.kind === 'mob') {
     if (!source.mob?.id) throw new Error(`Expanded mob source ${source.id} has no mob identity.`);
@@ -303,46 +301,29 @@ export function serializeGraphSession(
     if (path.length > MAX_TREE_DEPTH) {
       throw new Error(`The graph exceeds the persisted depth limit of ${MAX_TREE_DEPTH}.`);
     }
-    if (node.deferredRecipeExpansion) {
-      selections.push({
-        path,
-        itemKey: node.key,
-        source: {
-          kind: 'recipe',
-          ref: [...node.deferredRecipeExpansion.ref],
-          ...(node.deferredRecipeExpansion.allowFluidTransfer
-            ? {allowFluidTransfer: true as const}
-            : {}),
-          ...(node.deferredRecipeExpansion.ingredientSelections
-            ? {
-                ingredientSelections: {
-                  ...node.deferredRecipeExpansion.ingredientSelections,
-                },
-              }
-            : {}),
-        },
-        deferred: true,
-      });
-      if (selections.length > MAX_GRAPH_SESSION_SELECTIONS) {
-        throw new Error(
-          `The graph exceeds the persisted expansion limit of ${MAX_GRAPH_SESSION_SELECTIONS}.`,
-        );
-      }
-      return;
-    }
+    const deferred = node.deferredRecipeExpansion;
     const source = node.source ?? node.collapsedSource;
-    if (!source) return;
-    selections.push({
-      path,
-      itemKey: node.key,
-      source: storedSourceFromNode(source),
-      ...(node.collapsedSource && !node.source ? {collapsed: true as const} : {}),
-    });
-    if (selections.length > MAX_GRAPH_SESSION_SELECTIONS) {
+    if (!deferred && !source) return;
+    if (selections.length === MAX_GRAPH_SESSION_SELECTIONS) {
       throw new Error(
         `The graph exceeds the persisted expansion limit of ${MAX_GRAPH_SESSION_SELECTIONS}.`,
       );
     }
+    if (deferred || !source) {
+      selections.push({
+        path,
+        itemKey: node.key,
+        source: {kind: 'recipe', ...copyRecipeExpansion(deferred!)},
+        deferred: true,
+      });
+      return;
+    }
+    selections.push({
+      path,
+      itemKey: node.key,
+      source: storedSourceFromNode(source),
+      ...(node.source ? {} : {collapsed: true as const}),
+    });
     source.inputs.forEach((child, childIndex) => visit(child, [...path, childIndex]));
   };
   visit(root, []);
@@ -387,18 +368,13 @@ export function loadGraphSession(
   }
 }
 
+/** False when the tree could not be saved; the previous save is then left as it was. */
 export function persistGraphSession(
   descriptor: Pick<DatasetDescriptor, 'slug' | 'publicationId'>,
   root: ItemTreeNode,
   direction: GraphDirection,
-): void {
-  persistGraphSessionSnapshot(descriptor, serializeGraphSession(root, direction));
-}
-
-export function persistGraphSessionSnapshot(
-  descriptor: Pick<DatasetDescriptor, 'slug' | 'publicationId'>,
-  session: GraphSession,
-): void {
+): boolean {
+  // Called while the screen updates, where an error would take the whole graph down with it.
   try {
     const storage = globalThis.localStorage;
     if (!storage) {
@@ -406,14 +382,16 @@ export function persistGraphSessionSnapshot(
         warnedUnavailableSave = true;
         console.warn('Graph changes are not persistent because localStorage is unavailable.');
       }
-      return;
+      return true;
     }
     storage.setItem(
       graphSessionStorageKey(descriptor),
-      JSON.stringify(session),
+      JSON.stringify(serializeGraphSession(root, direction)),
     );
+    return true;
   } catch (error) {
-    console.error('The current graph could not be saved to localStorage.', error);
+    console.error('The current graph could not be saved.', error);
+    return false;
   }
 }
 

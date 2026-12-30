@@ -37,7 +37,10 @@ function intersectsViewport(
 }
 
 function edgeBounds(edge: EdgeRect): Bounds {
-  const angle = edge.angle ?? 0;
+  const {angle} = edge;
+  if (!angle) {
+    return {left: edge.x, top: edge.y, right: edge.x + edge.w, bottom: edge.y + edge.h};
+  }
   const cosine = Math.abs(Math.cos(angle));
   const sine = Math.abs(Math.sin(angle));
   const halfWidth = (cosine * edge.w + sine * edge.h) / 2;
@@ -52,6 +55,40 @@ function edgeBounds(edge: EdgeRect): Bounds {
   };
 }
 
+/** The part of the graph on screen plus a margin, which is `overscan` screen pixels at any zoom. */
+function drawnBounds(
+  transform: GraphTransform,
+  viewport: GraphViewport,
+  overscan: number,
+): Bounds {
+  return {
+    left: (-transform.x - overscan) / transform.scale,
+    top: (-transform.y - overscan) / transform.scale,
+    right: (viewport.w - transform.x + overscan) / transform.scale,
+    bottom: (viewport.h - transform.y + overscan) / transform.scale,
+  };
+}
+
+function canDraw(transform: GraphTransform, viewport: GraphViewport): boolean {
+  return (
+    viewport.w > 0 && viewport.h > 0 && Number.isFinite(transform.scale) && transform.scale > 0
+  );
+}
+
+export function visibleEdges<Edge extends EdgeRect>(
+  edges: readonly Edge[],
+  transform: GraphTransform,
+  viewport: GraphViewport,
+  overscan = GRAPH_VIEWPORT_OVERSCAN,
+): Edge[] {
+  if (!canDraw(transform, viewport)) return [];
+  const bounds = drawnBounds(transform, viewport, overscan);
+  return edges.filter(edge => {
+    const {left, top, right, bottom} = edgeBounds(edge);
+    return intersectsViewport(bounds, left, top, right, bottom);
+  });
+}
+
 /**
  * Return only graph geometry that can intersect the current pan/zoom viewport.
  * Layout remains complete, so Fit and totals retain full-tree behavior while
@@ -64,12 +101,7 @@ export function visibleGraphElements(
   overscan = GRAPH_VIEWPORT_OVERSCAN,
   includeEdges = true,
 ): VisibleGraphElements {
-  if (
-    viewport.w <= 0 ||
-    viewport.h <= 0 ||
-    !Number.isFinite(transform.scale) ||
-    transform.scale <= 0
-  ) {
+  if (!canDraw(transform, viewport)) {
     const root = graph.nodes.find(node => node.item.id === 'root');
     return {
       nodes: root ? [root] : graph.nodes.slice(0, 1),
@@ -78,12 +110,7 @@ export function visibleGraphElements(
     };
   }
 
-  const bounds = {
-    left: (-transform.x - overscan) / transform.scale,
-    top: (-transform.y - overscan) / transform.scale,
-    right: (viewport.w - transform.x + overscan) / transform.scale,
-    bottom: (viewport.h - transform.y + overscan) / transform.scale,
-  };
+  const bounds = drawnBounds(transform, viewport, overscan);
   const nodes = graph.nodes.filter(node =>
     intersectsViewport(
       bounds,
@@ -93,18 +120,7 @@ export function visibleGraphElements(
       node.y + node.h,
     ),
   );
-  const edges = includeEdges
-    ? graph.edges.filter(edge => {
-        const edgeRect = edgeBounds(edge);
-        return intersectsViewport(
-          bounds,
-          edgeRect.left,
-          edgeRect.top,
-          edgeRect.right,
-          edgeRect.bottom,
-        );
-      })
-    : [];
+  const edges = includeEdges ? visibleEdges(graph.edges, transform, viewport, overscan) : [];
   return {
     nodes,
     edges,
@@ -125,8 +141,10 @@ export function shouldRecomputeCulling(
   overscan = GRAPH_VIEWPORT_OVERSCAN,
 ): boolean {
   if (previous.scale !== next.scale) return true;
-  // Half the margin, so a recompute always lands well before the edge of what was drawn.
-  const threshold = Math.max(1, (overscan / 2) * next.scale);
+  // Half the margin, so a recompute always lands well before the edge of what was drawn. Both are
+  // screen pixels: scaling this with the zoom redrew a zoomed-out tree, the most expensive one,
+  // every few pixels, and let a zoomed-in one be dragged clean past its margin.
+  const threshold = Math.max(1, overscan / 2);
   return (
     Math.abs(next.x - previous.x) >= threshold || Math.abs(next.y - previous.y) >= threshold
   );

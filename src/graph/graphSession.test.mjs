@@ -2,24 +2,21 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {
+  MAX_GRAPH_SESSION_SELECTIONS,
   graphSessionStorageKey,
   parseGraphSession,
-  persistGraphSessionSnapshot,
+  loadGraphSession,
+  persistGraphSession,
   serializeGraphSession,
 } from './graphSession.ts';
 
 const scope = {slug: 'meatballcraft', publicationId: 'a'.repeat(64)};
 const appSource = await readFile(new URL('../../App.tsx', import.meta.url), 'utf8');
-const graphScreenSource = await readFile(new URL('./GraphScreen.tsx', import.meta.url), 'utf8');
 
 test('reopens the graph workspace when a saved tree is restored', () => {
   assert.match(
     appSource,
     /ui\.restoreGraph\(session\.rootKey, session\.direction, session\.buildId\);\s*if \(!ui\.restoredLastTab\) setTab\('graph'\);/u,
-  );
-  assert.match(
-    graphScreenSource,
-    /const session = loadGraphSession\(data\.descriptor\);[\s\S]*?setTab\('graph'\);[\s\S]*?restoreGraph\(session\.rootKey, session\.direction\);/u,
   );
 });
 
@@ -34,7 +31,7 @@ test('isolates the saved graph by immutable modpack publication', () => {
   );
 });
 
-test('persists an already resolved import session for hydration after remount', () => {
+test('saves a tree and reads the same one back', () => {
   const originalStorage = globalThis.localStorage;
   const values = new Map();
   globalThis.localStorage = {
@@ -43,21 +40,17 @@ test('persists an already resolved import session for hydration after remount', 
     removeItem: key => values.delete(key),
   };
   try {
-    const session = parseGraphSession(JSON.stringify({
-      version: 2,
-      rootKey: 'item|example:root',
-      direction: 'inputs',
-      selections: [{
-        path: [],
-        itemKey: 'item|example:root',
-        source: {kind: 'recipe', ref: [1, 2]},
-      }],
-    }));
-    persistGraphSessionSnapshot(scope, session);
-    assert.equal(
-      values.get(graphSessionStorageKey(scope)),
-      JSON.stringify(session),
-    );
+    assert.equal(loadGraphSession(scope), null);
+    const root = {
+      id: 'root',
+      key: 'item|example:root',
+      buildId: 'build',
+      ancestors: [],
+      source: {id: 'root.s', kind: 'recipe', ref: [1, 2], inputs: []},
+    };
+    assert.equal(persistGraphSession(scope, root, 'inputs'), true);
+    assert.deepEqual([...values.keys()], [graphSessionStorageKey(scope)]);
+    assert.deepEqual(loadGraphSession(scope), serializeGraphSession(root, 'inputs'));
   } finally {
     if (originalStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = originalStorage;
@@ -282,4 +275,44 @@ test('rejects a deferred root or descendants beneath a deferred recipe', () => {
       ),
     /expanded parent/,
   );
+});
+
+test('a tree too large to save keeps the last save and never throws at the screen', () => {
+  const originalStorage = globalThis.localStorage;
+  const originalError = console.error;
+  const values = new Map();
+  globalThis.localStorage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+  console.error = () => {};
+  const expanded = (id, inputs) => ({
+    id,
+    key: `item|example:${id}`,
+    ancestors: [],
+    source: {id: `${id}.s`, kind: 'recipe', ref: [0, 1], inputs},
+  });
+  // Two levels, because no single recipe may have this many ingredients.
+  const wide = count => {
+    const leaves = Array.from({length: count - 2}, (_, index) => expanded(`n${index}`, []));
+    return expanded('root', [expanded('branch', leaves.splice(0, 4096)), ...leaves]);
+  };
+  let deep = expanded('leaf', []);
+  for (let level = 0; level < 70; level += 1) deep = expanded(`d${level}`, [deep]);
+  try {
+    // More than an account accepts, which used to be the limit here as well.
+    assert.equal(persistGraphSession(scope, wide(MAX_GRAPH_SESSION_SELECTIONS), 'inputs'), true);
+    const saved = values.get(graphSessionStorageKey(scope));
+    assert.equal(parseGraphSession(saved).selections.length, MAX_GRAPH_SESSION_SELECTIONS);
+    assert.equal(persistGraphSession(scope, wide(MAX_GRAPH_SESSION_SELECTIONS + 1), 'inputs'), false);
+    assert.equal(persistGraphSession(scope, deep, 'inputs'), false);
+    assert.equal(values.get(graphSessionStorageKey(scope)), saved);
+    globalThis.localStorage.setItem = () => { throw new Error('Quota exceeded'); };
+    assert.equal(persistGraphSession(scope, wide(2), 'inputs'), false);
+  } finally {
+    console.error = originalError;
+    if (originalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = originalStorage;
+  }
 });

@@ -1,12 +1,9 @@
+import {inputsAsListedByJei} from '../data/compressorAmounts.ts';
 import type {DatasetDescriptor} from '../data/datasetCatalog.ts';
 import type {IngredientSelections} from '../data/ingredientAlternativeSelection.ts';
 import {samePackName} from '../data/packName.ts';
 import type {Recipe, RecipeRef, SlotEntry} from '../types.ts';
-import type {
-  GraphSession,
-  StoredGraphSelection,
-  StoredGraphSource,
-} from './graphSession.ts';
+import type {GraphSession, StoredGraphSource} from './graphSession.ts';
 
 export const PORTABLE_TREE_FORMAT = 'minecraft-recipe-tree';
 export const PORTABLE_TREE_VERSION = 1;
@@ -45,17 +42,6 @@ export interface PortableRecipeTree {
   direction: GraphSession['direction'];
   productionPlan?: GraphSession['productionPlan'];
   selections: PortableTreeSelection[];
-}
-
-export interface ConnectedPortableSelectionSkip {
-  selection: PortableTreeSelection;
-  reason: 'unavailable' | 'dependent' | 'duplicate';
-  error?: unknown;
-}
-
-export interface ConnectedPortableSelectionResolution {
-  selections: StoredGraphSelection[];
-  skipped: ConnectedPortableSelectionSkip[];
 }
 
 function plainDecimal(value: number): string {
@@ -128,26 +114,33 @@ export async function portableRecipeKey(
   if (!recipe.out?.length) return null;
   const canonical = ['recipe-tree-semantic-v1;'];
   appendIdentityField(canonical, categoryId);
-  appendIdentitySlots(canonical, 'inputs', recipe.in ?? []);
+  appendIdentitySlots(canonical, 'inputs', inputsAsListedByJei(categoryId, recipe));
   appendIdentitySlots(canonical, 'outputs', recipe.out);
   return `${categoryId}|semantic-v1:${await sha256Hex(canonical.join(''))}`;
 }
 
+const EMC_CATEGORY = 'projecte:emc_transmutation';
+const EMC_RECIPE_PREFIX = 'projecte:emc/';
+
 /**
- * ProjectE recipes were synthesized outside JEI by the 1.12 viewer and use
- * their exported recipe id directly. Keep that one documented legacy shape
- * compatible while retaining category-qualified ids for normal recipes.
+ * Every name a shared tree may use for a recipe. There is one, except for ProjectE recipes: the
+ * 1.12 viewer synthesized those outside JEI and wrote their exported id without its category.
  */
-export async function portableRecipeMatchesKey(
-  categoryId: string,
-  recipe: Recipe,
-  expectedKey: string,
-): Promise<boolean> {
-  if ((await portableRecipeKey(categoryId, recipe)) === expectedKey) return true;
+export async function portableRecipeNames(categoryId: string, recipe: Recipe): Promise<string[]> {
+  const key = await portableRecipeKey(categoryId, recipe);
+  return [
+    ...(key ? [key] : []),
+    ...(categoryId === EMC_CATEGORY && recipe.id?.startsWith(EMC_RECIPE_PREFIX)
+      ? [recipe.id]
+      : []),
+  ];
+}
+
+/** Whether any recipe of a category can have this name, which is known without loading one. */
+export function portableRecipeNameFitsCategory(name: string, categoryId: string): boolean {
   return (
-    categoryId === 'projecte:emc_transmutation' &&
-    recipe.id?.startsWith('projecte:emc/') === true &&
-    recipe.id === expectedKey
+    name.startsWith(`${categoryId}|`) ||
+    (categoryId === EMC_CATEGORY && name.startsWith(EMC_RECIPE_PREFIX))
   );
 }
 
@@ -428,76 +421,4 @@ export function buildPortableTree(
       ...(selection.deferred ? {deferred: true as const} : {}),
     })),
   };
-}
-
-export function portableSelectionAsStored(
-  selection: PortableTreeSelection,
-  ref?: RecipeRef,
-): StoredGraphSelection {
-  if (selection.source.kind !== 'recipe') {
-    return {
-      path: [...selection.path],
-      itemKey: selection.itemKey,
-      source: {...selection.source},
-      ...(selection.deferred ? {deferred: true as const} : {}),
-    };
-  }
-  if (!ref) throw new Error(`Recipe ${selection.source.recipeKey} is unavailable in this pack.`);
-  return {
-    path: [...selection.path],
-    itemKey: selection.itemKey,
-    source: {
-      kind: 'recipe',
-      ref: [...ref],
-      ...(selection.source.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
-      ...(selection.source.ingredientSelections
-        ? {ingredientSelections: {...selection.source.ingredientSelections}}
-        : {}),
-    },
-    ...(selection.deferred ? {deferred: true as const} : {}),
-  };
-}
-
-/**
- * Resolve only selections whose expanded parent was successfully retained.
- * A missing recipe therefore removes its dependent branch without dropping
- * valid sibling branches or leaving selections that cannot be reconstructed.
- */
-export async function resolveConnectedPortableSelections(
-  selections: readonly PortableTreeSelection[],
-  resolveSelection: (
-    selection: PortableTreeSelection,
-  ) => Promise<StoredGraphSelection>,
-): Promise<ConnectedPortableSelectionResolution> {
-  const resolved: StoredGraphSelection[] = [];
-  const skipped: ConnectedPortableSelectionSkip[] = [];
-  const selectedPaths = new Set<string>();
-  const expandedPaths = new Set<string>();
-
-  for (const selection of selections) {
-    const pathKey = selection.path.join('.');
-    if (selectedPaths.has(pathKey)) {
-      skipped.push({selection, reason: 'duplicate'});
-      continue;
-    }
-    selectedPaths.add(pathKey);
-
-    if (selection.path.length > 0) {
-      const parentPath = selection.path.slice(0, -1).join('.');
-      if (!expandedPaths.has(parentPath)) {
-        skipped.push({selection, reason: 'dependent'});
-        continue;
-      }
-    }
-
-    try {
-      const stored = await resolveSelection(selection);
-      resolved.push(stored);
-      if (!stored.deferred) expandedPaths.add(pathKey);
-    } catch (error) {
-      skipped.push({selection, reason: 'unavailable', error});
-    }
-  }
-
-  return {selections: resolved, skipped};
 }

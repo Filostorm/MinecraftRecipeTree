@@ -346,7 +346,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 6,
   },
-  modOptionActive: {backgroundColor: '#1c2b22'},
+  modOptionActive: {backgroundColor: theme.accentPanel},
   modOptionCopy: {flex: 1, minWidth: 0},
   modOptionName: {color: theme.text, fontSize: 13},
   modOptionNameActive: {color: theme.accent, fontWeight: '700'},

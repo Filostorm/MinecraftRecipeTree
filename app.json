@@ -12,7 +12,10 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.craftsmannsoftware.minecraftrecipetree",
       "buildNumber": "1",
-      "appleTeamId": "YWNQ85LG6H"
+      "appleTeamId": "YWNQ85LG6H",
+      "infoPlist": {
+        "CFBundleName": "Recipe Tree"
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -31,7 +34,8 @@
       "expo-secure-store",
       "expo-web-browser",
       "expo-sharing",
-      "expo-sqlite"
+      "expo-sqlite",
+      "./plugins/withSceneLifecycle.cjs"
     ]
   }
 }

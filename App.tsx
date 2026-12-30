@@ -58,16 +58,17 @@ import {
   type GraphRenderRecovery,
 } from './src/graph/graphRenderError';
 import {clearGraphSession, loadGraphSession} from './src/graph/graphSession';
-import type {RecipeImportReport} from './src/graph/RecipeImportDetailsModal';
 import {TreeShareModal} from './src/graph/TreeShareModal';
 import {
   assertPortableTreePackMatches,
   parsePortableTree,
   portableTreeBelongsToPack,
   rebaseSyncedPortableTree,
+  type PortableRecipeTree,
 } from './src/graph/portableTree';
 import {pickPortableTreeFile} from './src/graph/portableTreeTransfer';
 import {UserProvider, useUser} from './src/account/UserContext';
+import {forgetLinkCode, takeLinkCode} from './src/sync/linkCodeArrival';
 import {TreeSyncProvider, useTreeSync} from './src/sync/TreeSyncContext';
 import {newTreeId} from './src/sync/uuid';
 import {ThemePreferenceProvider, useThemePreference} from './src/ui/themePreference';
@@ -546,6 +547,8 @@ function Shell({
   const {width} = useWindowDimensions();
   const [hasHydrated, setHasHydrated] = useState(Platform.OS !== 'web');
   const compactHeader = hasHydrated && width < 720;
+  /** A phone, where the tabs and the menu beside them only just fit on one line. */
+  const narrowHeader = compactHeader && width < 480;
   const [showRecipeHistory, setShowRecipeHistory] = useState(false);
   const [showFavorites, setShowFavorites] = useState(false);
   const [showSignIn, setShowSignIn] = useState(false);
@@ -571,14 +574,11 @@ function Shell({
   const [nativeMenuRight, setNativeMenuRight] = useState(0);
   const [showAppMenu, setShowAppMenu] = useState(false);
   const [showRecipeImport, setShowRecipeImport] = useState(false);
-  const [recipeImportJob, setRecipeImportJob] = useState<{
-    id: number;
-    raw: string;
-    treeId: number;
-  } | null>(null);
-  const recipeImportJobIdRef = useRef(0);
-  const [recipeImportNotice, setRecipeImportNotice] = useState<string | null>(null);
-  const [recipeImportReport, setRecipeImportReport] = useState<RecipeImportReport | null>(null);
+  /** A tree from a file or the account, until the screen opened for it takes it over. */
+  const [treeToShow, setTreeToShow] = useState<{treeId: number; tree: PortableRecipeTree} | null>(
+    null,
+  );
+  const [treeNotice, setTreeNotice] = useState<string | null>(null);
   const [linkCodeArrived, setLinkCodeArrived] = useState(false);
   const syncedTreeOpeningRef = useRef(false);
   const [issueReportKind, setIssueReportKind] = useState<GitHubIssueKind>('bug');
@@ -667,7 +667,7 @@ function Shell({
     if (initializedTree.current) return;
     // An imported/open tree already fulfills initialization. Closing it later must
     // not unexpectedly resurrect a saved tree or the first-run starter.
-    if (recipeImportJob || openGraphTrees.length > 0) {
+    if (treeToShow || openGraphTrees.length > 0) {
       initializedTree.current = true;
       return;
     }
@@ -687,22 +687,19 @@ function Shell({
     }
     ui.restoreGraph(session.rootKey, session.direction, session.buildId);
     if (!ui.restoredLastTab) setTab('graph');
-  }, [data.descriptor, data.items, openGraphTrees.length, recipeImportJob, setTab, treeSync.markAutoOpened, ui.restoreGraph]);
+  }, [data.descriptor, data.items, openGraphTrees.length, setTab, treeSync.markAutoOpened, treeToShow, ui.restoreGraph]);
   // The mod's link screen sends the player to /link?code=…, which lands here as ?link=….
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    const code = url.searchParams.get('link');
-    if (code === null) return;
-    url.searchParams.delete('link');
-    window.history.replaceState(window.history.state, '', url.toString());
-    if (!/^[A-Za-z0-9-]{8,12}$/.test(code)) return;
-    treeSync.setLinkCodeDraft(code.toUpperCase());
+    const code = takeLinkCode();
+    if (!code) return;
+    treeSync.setLinkCodeDraft(code);
     setLinkCodeArrived(true);
   }, [treeSync.setLinkCodeDraft]);
   useEffect(() => {
     if (!linkCodeArrived || account.status === 'loading') return;
     if (account.user) {
+      forgetLinkCode();
       setLinkCodeArrived(false);
       setShowAccount(true);
     } else setShowSignIn(true);
@@ -765,11 +762,11 @@ function Shell({
         } as unknown as object)
       : null;
   const headerTabs = Platform.OS === 'web' ? (
-      <View style={styles.headerActionRow}>
-        <TabBtn tab="items" label="Items" />
-        <TabBtn tab="graph" label="Graph" />
-        <TabBtn tab="resources" label="Resources" />
-        {data.capabilities.mobs && <TabBtn tab="mobs" label="Mobs" />}
+      <View style={[styles.headerActionRow, narrowHeader && styles.headerActionRowNarrow]}>
+        <TabBtn tab="items" label="Items" narrow={narrowHeader} />
+        <TabBtn tab="graph" label="Graph" narrow={narrowHeader} />
+        <TabBtn tab="resources" label="Resources" narrow={narrowHeader} />
+        {data.capabilities.mobs && <TabBtn tab="mobs" label="Mobs" narrow={narrowHeader} />}
       </View>
     ) : null;
   const compactHeaderNavigation = compactHeader && headerTabs ? (
@@ -838,21 +835,19 @@ function Shell({
   const openCraftingTreeImport = () => {
     setShowRecipeImport(true);
   };
-  const startRecipeImport = async (raw: string) => {
+  const importTree = async (raw: string) => {
     const share = parsePortableTree(raw);
     assertPortableTreePackMatches(share, data.descriptor);
     if (!data.itemsByKey.has(share.rootKey)) {
       throw new Error('The shared starting item is not available in the selected modpack.');
     }
     const treeId = ui.restoreGraph(share.rootKey, share.direction);
-    recipeImportJobIdRef.current += 1;
-    setRecipeImportJob({id: recipeImportJobIdRef.current, raw, treeId});
-    setRecipeImportReport(null);
-    setRecipeImportNotice(null);
+    setTreeToShow({treeId, tree: share});
+    setTreeNotice(null);
     setShowRecipeImport(false);
     setTab('graph');
   };
-  // Loads one account tree into a tab through the same incremental import a shared file uses.
+  // Loads one account tree into a tab the way a shared file is opened.
   // `focus` is false when another device changed the tree while this one is being worked on.
   const openSyncedTree = async (treeId: string, focus: boolean): Promise<void> => {
     const fetched = await treeSync.fetchTree(treeId);
@@ -877,10 +872,8 @@ function Shell({
       localId = ui.openSyncedGraphTree(share.rootKey, share.direction, buildId);
       if (!focus && previous !== null) ui.setActiveGraphTree(previous);
     }
-    recipeImportJobIdRef.current += 1;
-    setRecipeImportJob({id: recipeImportJobIdRef.current, raw: JSON.stringify(share), treeId: localId});
-    setRecipeImportReport(null);
-    setRecipeImportNotice(null);
+    setTreeToShow({treeId: localId, tree: share});
+    setTreeNotice(null);
   };
   const openSyncedTreeRef = useRef(openSyncedTree);
   openSyncedTreeRef.current = openSyncedTree;
@@ -891,7 +884,7 @@ function Shell({
     state: treeSyncState,
   } = treeSync;
   useEffect(() => {
-    if (!treeSyncEnabled || recipeImportJob || syncedTreeOpeningRef.current) return;
+    if (!treeSyncEnabled || treeToShow || syncedTreeOpeningRef.current) return;
     if (data.items.length === 0 || !initializedTree.current) return;
     const run = (treeId: string, focus: boolean, requested: boolean) => {
       syncedTreeOpeningRef.current = true;
@@ -903,7 +896,7 @@ function Shell({
           console.error('A synced recipe tree could not be opened.', error);
           treeSync.cancelBaseline(treeId);
           if (requested) {
-            setRecipeImportNotice(
+            setTreeNotice(
               error instanceof Error ? error.message : 'That synced tree could not be opened.',
             );
             setTab('graph');
@@ -960,12 +953,12 @@ function Shell({
     data.descriptor,
     data.items.length,
     openGraphTrees,
-    recipeImportJob,
     setTab,
     syncedTreeChanges,
     syncedTreeOpenRequest,
     treeSyncEnabled,
     treeSyncState,
+    treeToShow,
   ]);
   const infoMenu = (
     <View
@@ -1246,6 +1239,11 @@ function Shell({
             }>
             {data.indexStatus === 'ready' && openGraphTrees.length === 0 ? (
               <View style={styles.center}>
+                {treeNotice && (
+                  <Text accessibilityRole="alert" style={styles.graphEmptyNotice}>
+                    {treeNotice}
+                  </Text>
+                )}
                 <Text style={styles.graphEmptyTitle}>No tree open</Text>
                 <Text style={styles.graphEmptyText}>
                   Pick an item and tap one of its recipe cards to start a crafting tree.
@@ -1302,7 +1300,6 @@ function Shell({
                           rootKey={tree.rootKey}
                           recipeRef={tree.recipeRef}
                           direction={tree.direction}
-                          requestId={tree.requestId}
                           isActive={tree.id === activeGraphTreeId}
                           openTreeCount={openGraphTrees.length}
                           onClose={() => ui.closeGraphTree(tree.id)}
@@ -1324,13 +1321,11 @@ function Shell({
                               ? setGraphTreePagerSuppressed
                               : undefined
                           }
-                          recipeImportJob={recipeImportJob?.treeId === tree.id ? recipeImportJob : null}
-                          onRecipeImportStart={startRecipeImport}
-                          onRecipeImportComplete={() => setRecipeImportJob(current => current?.treeId === tree.id ? null : current)}
-                          recipeImportNotice={recipeImportNotice}
-                          onRecipeImportNoticeChange={setRecipeImportNotice}
-                          recipeImportReport={recipeImportReport}
-                          onRecipeImportReportChange={setRecipeImportReport}
+                          treeToShow={treeToShow?.treeId === tree.id ? treeToShow.tree : null}
+                          onTreeTaken={() => setTreeToShow(null)}
+                          onImportTree={importTree}
+                          notice={tree.id === activeGraphTreeId ? treeNotice : null}
+                          onDismissNotice={() => setTreeNotice(null)}
                         />
                       </Suspense>
                     </GraphErrorBoundary>
@@ -1399,7 +1394,7 @@ function Shell({
             importantForAccessibility={
               Platform.OS !== 'web' && tab !== 'resources' ? 'no-hide-descendants' : 'auto'
             }>
-            <ResourcesScreen contentZoom={contentZoom} />
+            <ResourcesScreen contentZoom={contentZoom} isActive={tab === 'resources'} />
           </View>
           {data.capabilities.mobs && hasVisitedMobs && (
             <View
@@ -1448,7 +1443,7 @@ function Shell({
         interfaceZoom={interfaceZoom}
         onClose={() => setShowRecipeImport(false)}
         onShare={async () => { throw new Error('No tree is selected for sharing.'); }}
-        onImport={startRecipeImport}
+        onImport={importTree}
         onChooseFile={pickPortableTreeFile}
       />
       {showRecipeStages && (
@@ -1487,7 +1482,10 @@ function Shell({
             visible
             interfaceZoom={interfaceZoom}
             anchor={signInAnchor}
-            onClose={() => setShowSignIn(false)}
+            onClose={() => {
+              if (Platform.OS === 'web') forgetLinkCode();
+              setShowSignIn(false);
+            }}
           />
         </Suspense>
       )}
@@ -1560,7 +1558,7 @@ function Shell({
   );
 }
 
-function TabBtn({tab, label}: {tab: Tab; label: string}) {
+function TabBtn({tab, label, narrow}: {tab: Tab; label: string; narrow: boolean}) {
   const ui = useUi();
   const active = ui.tab === tab;
   return (
@@ -1570,7 +1568,7 @@ function TabBtn({tab, label}: {tab: Tab; label: string}) {
         selectionFeedback();
         ui.setTab(tab);
       }}
-      style={[styles.tabBtn, active && styles.tabBtnActive]}>
+      style={[styles.tabBtn, narrow && styles.tabBtnNarrow, active && styles.tabBtnActive]}>
       <Text style={[styles.tabBtnText, active && styles.tabBtnTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
@@ -1662,6 +1660,14 @@ const styles = StyleSheet.create({
   graphTreeScroller: {flex: 1},
   graphTreePage: {flex: 1},
   loadingText: {color: theme.textDim, marginTop: 14},
+  graphEmptyNotice: {
+    color: theme.warn,
+    fontSize: 13,
+    lineHeight: 19,
+    maxWidth: 340,
+    marginBottom: 18,
+    textAlign: 'center',
+  },
   graphEmptyTitle: {color: theme.text, fontSize: 16, fontWeight: '700'},
   graphEmptyText: {
     color: theme.textDim,
@@ -1768,6 +1774,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
   },
+  headerActionRowNarrow: {gap: 2},
   subtitle: {color: theme.textDim, fontSize: 11, lineHeight: 16},
   tabBtn: {
     paddingHorizontal: 14,
@@ -1776,6 +1783,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'transparent',
   },
+  tabBtnNarrow: {paddingHorizontal: 8},
   tabBtnActive: {backgroundColor: theme.panelAlt, borderColor: theme.border},
   tabBtnText: {color: theme.textDim, fontSize: 13},
   tabBtnTextActive: {color: theme.accent, fontWeight: '700'},

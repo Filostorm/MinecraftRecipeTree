@@ -1,5 +1,5 @@
-import type {Category, Recipe} from '../types';
-import {requireRecipeStructure} from './recipeStructure';
+import type {Category, Recipe} from '../types.ts';
+import {requireRecipeStructure} from './recipeStructure.ts';
 
 const MULTIBLOCK_MADNESS_323_PUBLICATION =
   'f38dac61a05a21c661b38398844d7d140627650f430f5b7b2bbee9c812b6a01e';
@@ -34,14 +34,14 @@ export async function applyLegacyRecipeStructures(
     publicationId === MULTIBLOCK_MADNESS_323_PUBLICATION &&
     category.id === MODULAR_MACHINERY_PREVIEW_CATEGORY
   ) {
-    ({default: structures} = await import('./legacyMultiblockMadness323Structures'));
+    ({default: structures} = await import('./legacyMultiblockMadness323Structures.ts'));
     lookup = primaryOutputKey;
     label = 'Multiblock Madness 3.2.3';
   } else if (
     publicationId === MULTIBLOCK_MADNESS_2_100_PUBLICATION &&
     category.id === MULTIBLOCKED_PREVIEW_CATEGORY
   ) {
-    ({default: structures} = await import('./legacyMm2Structures'));
+    ({default: structures} = await import('./legacyMm2Structures.ts'));
     lookup = (_recipe, index) => String(index);
     label = 'Multiblock Madness 2 1.0.0';
     // The category also contains four built-in Multiblocked documentation displays rather than
@@ -51,7 +51,7 @@ export async function applyLegacyRecipeStructures(
     publicationId === MEATBALLCRAFT_0186_PUBLICATION &&
     category.id === MODULAR_MACHINERY_PREVIEW_CATEGORY
   ) {
-    ({default: structures} = await import('./legacyMeatballCraft0186Structures'));
+    ({default: structures} = await import('./legacyMeatballCraft0186Structures.ts'));
     lookup = (_recipe, index) => String(index);
     label = 'MeatballCraft 0.18.6';
   } else {

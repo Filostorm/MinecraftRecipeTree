@@ -15,7 +15,7 @@ const bounds = {minX: 0, minY: 0, maxX: 1000, maxY: 500};
 
 test('graph overview is transient during panning, not pinch zoom or idle', () => {
   const source = readFileSync(new URL('./GraphScreen.tsx', import.meta.url), 'utf8');
-  assert.match(source, /isPanning && isActive && tab === 'graph' && !!graph && shouldShowMinimap/);
+  assert.match(source, /isPanning && isActive && tab === 'graph' && shouldShowMinimap/);
   assert.match(source, /setIsPanning\(true\);\s*scheduleTransform\(transformForPanGesture/);
   for (const callback of ['onPanResponderGrant', 'onPanResponderRelease', 'onPanResponderTerminate']) {
     assert.match(source, new RegExp(`${callback}: [^\\n]+\\n\\s*setIsPanning\\(false\\);`));

@@ -10,8 +10,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import {DiscordIcon} from '../components/DiscordIcon';
 import {theme} from '../theme';
+import {ProviderSignInButtons} from './ProviderSignInButtons';
 import {useUser} from './UserContext';
 
 export function SignInModal({
@@ -91,14 +91,7 @@ export function SignInModal({
           </View>
 
           <View style={styles.content}>
-            <TouchableOpacity
-              accessibilityRole="button"
-              disabled={pending}
-              style={styles.discordButton}
-              onPress={() => start(() => account.signInWithDiscord())}>
-              <DiscordIcon size={18} />
-              <Text style={styles.discordButtonText}>Continue with Discord</Text>
-            </TouchableOpacity>
+            <ProviderSignInButtons pending={pending} onSignIn={provider => start(() => account.signInWithProvider(provider))} />
 
             <View style={styles.divider}>
               <View style={styles.dividerLine} />
@@ -186,8 +179,6 @@ const styles = StyleSheet.create({
   closeButton: {width: 32, height: 32, alignItems: 'center', justifyContent: 'center'},
   closeText: {color: theme.textDim, fontSize: 16},
   content: {gap: 8, marginTop: 14, padding: 10, borderRadius: 9, backgroundColor: theme.panelAlt},
-  discordButton: {minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 13, borderRadius: 7, backgroundColor: '#5865F2'},
-  discordButtonText: {color: '#FFFFFF', fontSize: 12, fontWeight: '800'},
   divider: {flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 2},
   dividerLine: {flex: 1, height: 1, backgroundColor: theme.border},
   dividerText: {color: theme.textDim, fontSize: 10},

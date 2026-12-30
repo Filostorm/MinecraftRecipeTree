@@ -21,6 +21,8 @@ export const RADIAL_NODE_GAP = 20;
 const RADIAL_TERMINAL_GAP = RADIAL_NODE_GAP;
 const RADIAL_COLLISION_ROTATION_STEP = Math.PI / 36;
 const RADIAL_COLLISION_ROTATION_STEPS = 8;
+/** Rotations whose longest detours differ by less than this are ranked by total detour instead. */
+const ROTATION_TIE_TOLERANCE = 0.001;
 const MAX_COLLISION_PLACEMENT_ATTEMPTS = 100_000;
 const MIN_STAGGERED_ROW_SEARCH = 8;
 const MIN_LOCAL_FAN_SPAN = Math.PI / 7.5;
@@ -421,11 +423,19 @@ interface SpatialEntry {
   halfH: number;
 }
 
+/** Wide enough that no row a finite tree can reach spills into the next column's keys. */
+const SPATIAL_ROWS_PER_COLUMN = 2 ** 26;
+
+/**
+ * Placed nodes, bucketed by grid cell. Placement asks this for every child along up to seventeen
+ * candidate rotations, which is nearly all of the time a large radial tree takes, so cells are
+ * keyed by number and hold their entries directly rather than going through strings and sets.
+ */
 class RadialSpatialIndex {
   private readonly units: RadialUnit[];
   private readonly cellSize: number;
-  private readonly cells = new Map<string, Set<number>>();
-  private readonly entries = new Map<number, SpatialEntry>();
+  private readonly cells = new Map<number, SpatialEntry[]>();
+  private readonly inserted = new Set<number>();
 
   constructor(units: RadialUnit[]) {
     this.units = units;
@@ -436,42 +446,40 @@ class RadialSpatialIndex {
     this.cellSize = Math.max(96, maximumCollisionDiameter + RADIAL_NODE_GAP);
   }
 
-  private cellKeysFor(x: number, y: number, radius: number): string[] {
-    const keys: string[] = [];
-    const minColumn = Math.floor((x - radius) / this.cellSize);
-    const maxColumn = Math.floor((x + radius) / this.cellSize);
-    const minRow = Math.floor((y - radius) / this.cellSize);
-    const maxRow = Math.floor((y + radius) / this.cellSize);
-    for (let column = minColumn; column <= maxColumn; column += 1) {
-      for (let row = minRow; row <= maxRow; row += 1) {
-        keys.push(`${column}:${row}`);
-      }
-    }
-    return keys;
+  private cellOf(coordinate: number): number {
+    return Math.floor(coordinate / this.cellSize);
   }
 
   insert(index: number, x: number, y: number): void {
-    if (this.entries.has(index)) {
+    if (this.inserted.has(index)) {
       throw new Error(`Radial spatial index cannot insert duplicate node ${index}.`);
     }
-    const halfW = this.units[index].collisionW / 2;
-    const halfH = this.units[index].collisionH / 2;
-    const collisionY = y + this.units[index].collisionOffsetY;
-    const cells = this.cellKeysFor(x, collisionY, Math.max(halfW, halfH) + RADIAL_NODE_GAP);
-    const entry = {
+    this.inserted.add(index);
+    const unit = this.units[index];
+    const entry: SpatialEntry = {
       x,
-      y: collisionY,
-      halfW,
-      halfH,
+      y: y + unit.collisionOffsetY,
+      halfW: unit.collisionW / 2,
+      halfH: unit.collisionH / 2,
     };
-    this.entries.set(index, entry);
-    for (const key of cells) {
-      const bucket = this.cells.get(key) ?? new Set<number>();
-      bucket.add(index);
-      this.cells.set(key, bucket);
+    const reach = Math.max(entry.halfW, entry.halfH) + RADIAL_NODE_GAP;
+    const maxColumn = this.cellOf(entry.x + reach);
+    const maxRow = this.cellOf(entry.y + reach);
+    for (let column = this.cellOf(entry.x - reach); column <= maxColumn; column += 1) {
+      for (let row = this.cellOf(entry.y - reach); row <= maxRow; row += 1) {
+        const key = column * SPATIAL_ROWS_PER_COLUMN + row;
+        const bucket = this.cells.get(key);
+        if (bucket) bucket.push(entry);
+        else this.cells.set(key, [entry]);
+      }
     }
   }
 
+  /**
+   * The nearest distance along a ray at which a node overlaps nothing already placed. A caller
+   * comparing alternatives passes the distance past which this one has already lost; the search
+   * then stops as soon as it gets there, and whatever it returns is only known to be beyond it.
+   */
   nearestClearDistanceAlongRay(
     index: number,
     originX: number,
@@ -479,65 +487,71 @@ class RadialSpatialIndex {
     ux: number,
     uy: number,
     minimumDistance: number,
+    abandonBeyond = Infinity,
   ): number {
     if (
-      ![originX, originY, ux, uy, minimumDistance].every(Number.isFinite) ||
+      !Number.isFinite(originX) ||
+      !Number.isFinite(originY) ||
+      !Number.isFinite(ux) ||
+      !Number.isFinite(uy) ||
+      !Number.isFinite(minimumDistance) ||
       minimumDistance <= 0 ||
       Math.abs(Math.hypot(ux, uy) - 1) > 1e-6
     ) {
       throw new Error(`Radial graph node ${index} has an invalid placement ray.`);
     }
+    const unit = this.units[index];
+    const halfW = unit.collisionW / 2;
+    const halfH = unit.collisionH / 2;
+    const reach = Math.max(halfW, halfH) + RADIAL_NODE_GAP;
+    const collisionOriginY = originY + unit.collisionOffsetY;
     let distance = minimumDistance;
-    const halfW = this.units[index].collisionW / 2;
-    const halfH = this.units[index].collisionH / 2;
-    const collisionOriginY = originY + this.units[index].collisionOffsetY;
     for (let attempts = 0; attempts <= MAX_COLLISION_PLACEMENT_ATTEMPTS; attempts += 1) {
       const x = originX + ux * distance;
       const y = collisionOriginY + uy * distance;
-      const candidates = new Set<number>();
-      for (const key of this.cellKeysFor(
-        x,
-        y,
-        Math.max(halfW, halfH) + RADIAL_NODE_GAP,
-      )) {
-        for (const candidate of this.cells.get(key) ?? []) candidates.add(candidate);
-      }
+      const maxColumn = this.cellOf(x + reach);
+      const minRow = this.cellOf(y - reach);
+      const maxRow = this.cellOf(y + reach);
 
+      // An entry spanning several cells is met more than once, which cannot change a maximum.
       let nextDistance = distance;
-      for (const candidate of candidates) {
-        const entry = this.entries.get(candidate);
-        if (!entry) {
-          throw new Error(`Radial spatial index lost node ${candidate}.`);
-        }
-        const horizontalClearance = halfW + entry.halfW + RADIAL_NODE_GAP - 0.001;
-        const verticalClearance = halfH + entry.halfH + RADIAL_NODE_GAP - 0.001;
-        if (
-          Math.abs(x - entry.x) >= horizontalClearance ||
-          Math.abs(y - entry.y) >= verticalClearance
-        ) {
-          continue;
-        }
+      for (let column = this.cellOf(x - reach); column <= maxColumn; column += 1) {
+        for (let row = minRow; row <= maxRow; row += 1) {
+          const bucket = this.cells.get(column * SPATIAL_ROWS_PER_COLUMN + row);
+          if (!bucket) continue;
+          for (const entry of bucket) {
+            const horizontalClearance = halfW + entry.halfW + RADIAL_NODE_GAP - 0.001;
+            const verticalClearance = halfH + entry.halfH + RADIAL_NODE_GAP - 0.001;
+            if (
+              Math.abs(x - entry.x) >= horizontalClearance ||
+              Math.abs(y - entry.y) >= verticalClearance
+            ) {
+              continue;
+            }
 
-        const horizontalExit = Math.abs(ux) <= 1e-9
-          ? Infinity
-          : Math.max(
-              (entry.x - horizontalClearance - originX) / ux,
-              (entry.x + horizontalClearance - originX) / ux,
-            );
-        const verticalExit = Math.abs(uy) <= 1e-9
-          ? Infinity
-          : Math.max(
-              (entry.y - verticalClearance - collisionOriginY) / uy,
-              (entry.y + verticalClearance - collisionOriginY) / uy,
-            );
-        const collisionExit = Math.min(horizontalExit, verticalExit);
-        if (!Number.isFinite(collisionExit) || collisionExit < distance) {
-          throw new Error(`Radial collision exit for node ${index} is invalid.`);
+            const horizontalExit = Math.abs(ux) <= 1e-9
+              ? Infinity
+              : Math.max(
+                  (entry.x - horizontalClearance - originX) / ux,
+                  (entry.x + horizontalClearance - originX) / ux,
+                );
+            const verticalExit = Math.abs(uy) <= 1e-9
+              ? Infinity
+              : Math.max(
+                  (entry.y - verticalClearance - collisionOriginY) / uy,
+                  (entry.y + verticalClearance - collisionOriginY) / uy,
+                );
+            const collisionExit = Math.min(horizontalExit, verticalExit);
+            if (!Number.isFinite(collisionExit) || collisionExit < distance) {
+              throw new Error(`Radial collision exit for node ${index} is invalid.`);
+            }
+            nextDistance = Math.max(nextDistance, collisionExit + 0.001);
+          }
         }
-        nextDistance = Math.max(nextDistance, collisionExit + 0.001);
       }
       if (nextDistance <= distance + 1e-9) return distance;
       distance = nextDistance;
+      if (distance > abandonBeyond) return distance;
     }
     throw new Error(`Radial graph node ${index} could not find collision-free placement.`);
   }
@@ -610,6 +624,7 @@ function placeBranchLocalRings(units: RadialUnit[], levels: number[][]): void {
       for (const rotationOffset of rotationOffsets) {
         let maximumExtraDistance = 0;
         let totalExtraDistance = 0;
+        const losingExtraDistance = bestMaximumExtraDistance + ROTATION_TIE_TOLERANCE * 2;
         const candidateDistances = new Map<number, number>();
         for (let childOffset = 0; childOffset < childIndices.length; childOffset += 1) {
           const childIndex = childIndices[childOffset];
@@ -625,16 +640,19 @@ function placeBranchLocalRings(units: RadialUnit[], levels: number[][]): void {
             ux,
             uy,
             Math.max(preferredDistance, minimumOutwardDistance(parent, ux, uy)),
+            preferredDistance + losingExtraDistance,
           );
           const extraDistance = distance - preferredDistance;
           maximumExtraDistance = Math.max(maximumExtraDistance, extraDistance);
           totalExtraDistance += extraDistance;
+          // One child this far out already loses the rotation, so its siblings need no search.
+          if (maximumExtraDistance > losingExtraDistance) break;
           candidateDistances.set(childIndex, distance);
         }
         if (
-          maximumExtraDistance < bestMaximumExtraDistance - 0.001 ||
-          (Math.abs(maximumExtraDistance - bestMaximumExtraDistance) <= 0.001 &&
-            totalExtraDistance < bestTotalExtraDistance - 0.001)
+          maximumExtraDistance < bestMaximumExtraDistance - ROTATION_TIE_TOLERANCE ||
+          (Math.abs(maximumExtraDistance - bestMaximumExtraDistance) <= ROTATION_TIE_TOLERANCE &&
+            totalExtraDistance < bestTotalExtraDistance - ROTATION_TIE_TOLERANCE)
         ) {
           fanRotation = rotationOffset;
           bestMaximumExtraDistance = maximumExtraDistance;
@@ -644,7 +662,7 @@ function placeBranchLocalRings(units: RadialUnit[], levels: number[][]): void {
             previewDistanceByChild.set(childIndex, distance);
           }
         }
-        if (maximumExtraDistance <= 0.001) break;
+        if (maximumExtraDistance <= ROTATION_TIE_TOLERANCE) break;
       }
       if (fanRotation === undefined) {
         throw new Error(`Radial graph branch ${parentIndex} has no placement lane.`);

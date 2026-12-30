@@ -3,7 +3,11 @@ import type {DatasetDescriptor} from '../data/datasetCatalog';
 import type {Category, Recipe, RecipeIndex, RecipeRef} from '../types';
 import type {ChoiceValue, PackIdentity} from '../sync/recordSyncEngine';
 import {useTreeSync} from '../sync/TreeSyncContext';
-import {portableRecipeKey, portableRecipeMatchesKey} from './portableTree';
+import {
+  portableRecipeKey,
+  portableRecipeNameFitsCategory,
+  portableRecipeNames,
+} from './portableTree';
 import type {PreferredSource, PreferredSources} from './preferredSources';
 
 /**
@@ -59,21 +63,22 @@ export async function resolveChoiceValue(
 ): Promise<PreferredSource | null> {
   if (value.kind === 'mob') return {t: 'mob', mobId: value.mobId};
   if (value.kind === 'block') return {t: 'block', blockKey: value.blockKey};
-  const refs = data.index[itemKey]?.p ?? [];
+  // The name says which category to look in, so an item with recipes everywhere needs few of them.
+  const refs = (data.index[itemKey]?.p ?? []).filter(([categoryIndex]) => {
+    const category = data.categories[categoryIndex];
+    return category !== undefined && portableRecipeNameFitsCategory(value.recipeKey, category.id);
+  });
   if (refs.length === 0) return null;
   const recipes = await data.getRecipes(refs);
-  for (let position = 0; position < refs.length; position += 1) {
-    const category = data.categories[refs[position][0]];
-    const recipe = recipes[position];
-    if (!category || !recipe) continue;
-    if (await portableRecipeMatchesKey(category.id, recipe, value.recipeKey)) {
-      return {
-        t: 'recipe',
-        ref: [refs[position][0], refs[position][1]],
-        ...(value.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
-        ...(value.ingredientSelections ? {ingredientSelections: {...value.ingredientSelections}} : {}),
-      };
-    }
+  for (const [position, [categoryIndex, recipeIndex]] of refs.entries()) {
+    const names = await portableRecipeNames(data.categories[categoryIndex].id, recipes[position]);
+    if (!names.includes(value.recipeKey)) continue;
+    return {
+      t: 'recipe',
+      ref: [categoryIndex, recipeIndex],
+      ...(value.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
+      ...(value.ingredientSelections ? {ingredientSelections: {...value.ingredientSelections}} : {}),
+    };
   }
   return null;
 }

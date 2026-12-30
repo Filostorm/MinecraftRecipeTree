@@ -3,6 +3,7 @@ import {
   type DatasetRuntime,
   methodNotAllowed,
   noStoreJson,
+  readBoundedBody,
   sha256Hex,
 } from './datasetRuntime.ts';
 import {ensureAccountSyncSchema} from './accountSyncSchema.ts';
@@ -155,35 +156,13 @@ function hashText(value: string): Promise<string> {
   return sha256Hex(new TextEncoder().encode(value));
 }
 
-/** Bound bytes while reading, not after allocating an untrusted request body. */
 async function readJsonBody(request: Request, maximumBytes: number): Promise<unknown> {
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
     throw new RequestRefused('A JSON request body is required.', 415);
   }
-  const reader = request.body?.getReader();
-  if (!reader) throw new RequestRefused('A JSON request body is required.', 400);
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > maximumBytes) {
-        await reader.cancel();
-        throw new RequestRefused('The request body is too large.', 413);
-      }
-      chunks.push(next.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  if (!request.body) throw new RequestRefused('A JSON request body is required.', 400);
+  const bytes = await readBoundedBody(request, maximumBytes);
+  if (!bytes) throw new RequestRefused('The request body is too large.', 413);
   try {
     return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)) as unknown;
   } catch {

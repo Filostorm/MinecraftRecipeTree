@@ -1,4 +1,6 @@
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {DatasetDescriptor} from '../data/datasetCatalog';
+import type {BranchProgress} from './resourceOutline';
 
 /**
  * Which resources the user has already gathered, so the list doubles as a checklist for actually
@@ -87,33 +89,71 @@ export function withResourcesCompleted(
   return next;
 }
 
+type ProgressListener = (progressKey: string, completed: ReadonlySet<string>) => void;
+
+const listeners = new Set<ProgressListener>();
+const NOTHING_COMPLETED: ReadonlySet<string> = new Set();
+
+export function subscribeCompletedResources(listener: ProgressListener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Ticks places off a checklist, or back on, saves that, and tells every screen that shows it. */
+export function completeResources(
+  descriptor: Pick<DatasetDescriptor, 'slug' | 'publicationId'>,
+  rootKey: string,
+  completed: ReadonlySet<string>,
+  nodeIds: readonly string[],
+  done: boolean,
+): void {
+  const next = withResourcesCompleted(completed, nodeIds, done);
+  persistCompletedResources(descriptor, rootKey, next);
+  const progressKey = resourceProgressKey(descriptor, rootKey);
+  for (const listener of [...listeners]) listener(progressKey, next);
+}
+
+/** The live checklist of a tree, and the one way to change it. */
+export function useCompletedResources(
+  descriptor: Pick<DatasetDescriptor, 'slug' | 'publicationId'>,
+  rootKey: string | null,
+): [ReadonlySet<string>, (nodeIds: readonly string[], done: boolean) => void] {
+  const progressKey = rootKey === null ? null : resourceProgressKey(descriptor, rootKey);
+  const [completed, setCompleted] = useState(NOTHING_COMPLETED);
+  const completedRef = useRef(completed);
+  completedRef.current = completed;
+  useEffect(() => {
+    if (rootKey === null) {
+      setCompleted(NOTHING_COMPLETED);
+      return undefined;
+    }
+    setCompleted(loadCompletedResources(descriptor, rootKey));
+    return subscribeCompletedResources((changedKey, next) => {
+      if (changedKey === progressKey) setCompleted(next);
+    });
+    // progressKey is the identity of the list being tracked; the descriptor object behind it is
+    // replaced on unrelated context updates and must not reload on its own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progressKey]);
+  const complete = useCallback(
+    (nodeIds: readonly string[], done: boolean) => {
+      if (rootKey !== null) {
+        completeResources(descriptor, rootKey, completedRef.current, nodeIds, done);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as above.
+    [progressKey],
+  );
+  return [completed, complete];
+}
+
 /**
  * Progress is measured against every gatherable thing the tree needs, which is what a tick records.
  * The flat totals cannot serve: a folded branch appears in them as itself rather than as what it
  * holds, so folding one would drop the ticks inside it and read as no progress at all.
  */
-export function gatheredPercentage(
-  gatherable: readonly string[],
-  completed: ReadonlySet<string>,
-): number {
-  if (gatherable.length === 0) return 0;
-  const done = gatherable.reduce(
-    (total, nodeId) => total + (completed.has(nodeId) ? 1 : 0),
-    0,
-  );
-  return Math.round((done / gatherable.length) * 100);
-}
-
-/** Ticks for things the tree no longer needs are kept in storage but cannot be counted. */
-export function countableCompleted(
-  gatherable: readonly string[],
-  completed: ReadonlySet<string>,
-): ReadonlySet<string> {
-  if (completed.size === 0) return completed;
-  const live = new Set(gatherable);
-  const counted = new Set<string>();
-  for (const nodeId of completed) {
-    if (live.has(nodeId)) counted.add(nodeId);
-  }
-  return counted.size === completed.size ? completed : counted;
+export function gatheredPercentage({gathered, total}: BranchProgress): number {
+  return total === 0 ? 0 : Math.round((gathered / total) * 100);
 }

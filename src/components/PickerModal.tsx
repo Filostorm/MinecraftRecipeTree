@@ -637,7 +637,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
   },
-  recipeStageChipVisible: {borderColor: theme.accent, backgroundColor: '#1c2b22'},
+  recipeStageChipVisible: {borderColor: theme.accent, backgroundColor: theme.accentPanel},
   recipeStageName: {color: theme.text, fontSize: 10, fontWeight: '600'},
   recipeStageNameVisible: {color: theme.accent},
   rememberCopy: {flex: 1},
@@ -736,6 +736,8 @@ const styles = StyleSheet.create({
     padding: 10,
     flexBasis: 420,
     flexGrow: 1,
+    // A phone is narrower than that.
+    flexShrink: 1,
     maxWidth: 820,
   },
   optionLabel: {color: theme.text, fontSize: 13, fontWeight: '600'},
@@ -767,7 +769,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     paddingHorizontal: 9,
     paddingVertical: 6,
-    backgroundColor: '#1c2b22',
+    backgroundColor: theme.accentPanel,
   },
   machineButtonText: {color: theme.accent, fontSize: 9, fontWeight: '800'},
   alternativeBackdrop: {

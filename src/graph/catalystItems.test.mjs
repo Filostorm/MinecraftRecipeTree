@@ -152,16 +152,17 @@ test('a tool stays on the materials list, marked rather than taken away', () => 
   assert.match(screen, /tool=\{catalysts\.has\(row\.nodeId\)\}/u);
   assert.match(screen, /counts=\{!catalysts\.has\(row\.nodeId\)\}/u);
   assert.match(screen, /tool && styles\.toolRow/u);
-  assert.match(screen, /borderColor: theme\.transfer,\s*borderStyle: 'dashed',\s*backgroundColor: '#15302f'/u);
+  assert.match(screen, /borderColor: theme\.transfer,\s*borderStyle: 'dashed',\s*backgroundColor: theme\.transferPanel/u);
   assert.match(screen, /'tool\/catalyst'/u);
   assert.match(screen, /\{counts && \(/u);
   assert.match(screen, /: !counts \? null : \(/u);
 });
 
 test('the canvas says tool rather than reusable, and marks one node', () => {
+  const node = readFileSync(new URL('./ItemNodeView.tsx', import.meta.url), 'utf8');
+  assert.match(node, /'  tool\/catalyst'/u);
+  assert.doesNotMatch(node, /'  reusable'/u);
   const graph = readFileSync(new URL('./GraphScreen.tsx', import.meta.url), 'utf8');
-  assert.match(graph, /'  tool\/catalyst'/u);
-  assert.doesNotMatch(graph, /'  reusable'/u);
   // One place picked is one place marked. Sweeping every node asking for the same item turned one
   // decision into an opinion about the rest of the tree.
   assert.doesNotMatch(graph, /applyManualRetentionOverrideToTree/u);
@@ -179,5 +180,5 @@ test('the tools list counts what is needed rather than what is ticked', () => {
   // zero, so the tools list says how many the build needs and leaves the bar to the materials.
   assert.match(screen, /needed by this build/u);
   assert.match(screen, /\{listKind === 'consumed' && \(/u);
-  assert.match(screen, /kind === 'catalyst'\s*\?\s*String\(nodeIds\.length\)/u);
+  assert.match(screen, /kind === 'catalyst'\s*\?\s*String\(total\)/u);
 });

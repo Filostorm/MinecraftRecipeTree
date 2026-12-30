@@ -13,17 +13,26 @@ export function recipeExpansionIdentity(
   return `${direction}:${itemKey}:${expansion.ref[0]}:${expansion.ref[1]}`;
 }
 
+/** An independent copy of a recipe choice, without fields it does not set. */
+export function copyRecipeExpansion({
+  ref,
+  allowFluidTransfer,
+  ingredientSelections,
+}: Omit<DeferredRecipeExpansion, 'allowFluidTransfer'> & {
+  allowFluidTransfer?: boolean;
+}): DeferredRecipeExpansion {
+  return {
+    ref: [...ref],
+    ...(allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
+    ...(ingredientSelections ? {ingredientSelections: {...ingredientSelections}} : {}),
+  };
+}
+
 export function recipeExpansionFromSource(
   source: SourceTreeNode | undefined,
 ): DeferredRecipeExpansion | null {
   if (source?.kind !== 'recipe' || !source.ref) return null;
-  return {
-    ref: [...source.ref],
-    ...(source.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
-    ...(source.ingredientSelections
-      ? {ingredientSelections: {...source.ingredientSelections}}
-      : {}),
-  };
+  return copyRecipeExpansion({...source, ref: source.ref});
 }
 
 export function findRecipeExpansionOwner(
@@ -33,20 +42,21 @@ export function findRecipeExpansionOwner(
   expansion: Pick<DeferredRecipeExpansion, 'ref'>,
   excluded?: ItemTreeNode,
 ): ItemTreeNode | null {
-  const targetIdentity = recipeExpansionIdentity(itemKey, direction, expansion);
+  const [categoryIndex, recipeIndex] = expansion.ref;
   const stack = root ? [root] : [];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    if (node !== excluded) {
-      const currentExpansion = recipeExpansionFromSource(node.source ?? node.collapsedSource);
-      if (
-        currentExpansion &&
-        recipeExpansionIdentity(node.key, direction, currentExpansion) === targetIdentity
-      ) {
-        return node;
-      }
+    const source = node.source ?? node.collapsedSource;
+    if (
+      node !== excluded &&
+      node.key === itemKey &&
+      source?.kind === 'recipe' &&
+      source.ref?.[0] === categoryIndex &&
+      source.ref[1] === recipeIndex
+    ) {
+      return node;
     }
-    const children = (node.source ?? node.collapsedSource)?.inputs ?? [];
+    const children = source?.inputs ?? [];
     for (let index = children.length - 1; index >= 0; index -= 1) {
       stack.push(children[index]);
     }
@@ -104,6 +114,33 @@ export function deferredRecipeExpansionNodes(root: ItemTreeNode | null): ItemTre
   return deferred;
 }
 
+/**
+ * Where to open recipes again that are open nowhere anymore, because the branch that held them for
+ * other places has left the tree: the first of those places, once for every recipe.
+ */
+export function orphanedRecipeExpansions(
+  root: ItemTreeNode,
+  direction: GraphDirection,
+): DuplicateRecipeExpansion[] {
+  const open = new Set<string>();
+  const waiting = new Map<string, DuplicateRecipeExpansion>();
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    const source = node.source ?? node.collapsedSource;
+    const owned = recipeExpansionFromSource(source);
+    if (owned) open.add(recipeExpansionIdentity(node.key, direction, owned));
+    const expansion = node.deferredRecipeExpansion;
+    if (expansion) {
+      const identity = recipeExpansionIdentity(node.key, direction, expansion);
+      if (!waiting.has(identity)) waiting.set(identity, {node, expansion});
+    }
+    const children = source?.inputs ?? [];
+    for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+  }
+  return [...waiting].filter(([identity]) => !open.has(identity)).map(([, orphan]) => orphan);
+}
+
 export type DeferredRecipeSourceResolver = (
   node: ItemTreeNode,
 ) => SourceTreeNode | undefined;
@@ -143,8 +180,9 @@ export function createDeferredRecipeSourceResolver(
     const source = sourcesByIdentity.get(identity);
     if (!source && !reportedMissing.has(identity)) {
       reportedMissing.add(identity);
-      console.error(
-        'Tree totals could not resolve a deferred recipe to its expanded owner.',
+      // For a moment this is normal: a recipe moves to another place while it loads.
+      console.info(
+        'A recipe that several places share is not open; its item counts as an ingredient.',
         {
           nodeId: node.id,
           itemKey: node.key,

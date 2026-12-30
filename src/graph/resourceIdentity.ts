@@ -19,6 +19,8 @@ export function catalystOverride(
   marks: ReadonlySet<string>,
   node: Pick<ItemTreeNode, 'id' | 'key' | 'requirementId'>,
 ): boolean | undefined {
+  // Most trees have no marks, and this is asked of every ingredient a tree is built from.
+  if (marks.size === 0) return undefined;
   const identity = resourceIdentity(node);
   if (marks.has(identity)) return true;
   if (marks.has(`!${identity}`)) return false;

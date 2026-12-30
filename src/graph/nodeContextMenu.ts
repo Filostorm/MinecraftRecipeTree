@@ -10,7 +10,9 @@ export interface NodeContextViewport {
 
 export interface NodeContextMenuPlacement {
   left: number;
-  top: number;
+  /** Where it hangs from or, when it opens upwards, how far from the bottom it stands. */
+  top?: number;
+  bottom?: number;
   width: number;
   maxHeight: number;
 }
@@ -60,14 +62,16 @@ export function nodeContextMenuPlacement(
   const neitherSideFits =
     roomBelow < preferredVisualHeight && roomAbove < preferredVisualHeight;
   const openAbove = !neitherSideFits && roomBelow < preferredVisualHeight;
+  if (openAbove) {
+    // How tall the menu is depends on its choices, so it is its lower edge that stays here.
+    return {left, bottom: viewportHeight - y + MENU_GAP, width, maxHeight: roomAbove / zoom};
+  }
   const top = neitherSideFits
     ? MENU_MARGIN
-    : openAbove
-      ? Math.max(MENU_MARGIN, y - MENU_GAP - preferredVisualHeight)
-      : Math.min(
-          Math.max(MENU_MARGIN, y + MENU_GAP),
-          Math.max(MENU_MARGIN, viewportHeight - MENU_MARGIN - MIN_MENU_HEIGHT * zoom),
-        );
+    : Math.min(
+        Math.max(MENU_MARGIN, y + MENU_GAP),
+        Math.max(MENU_MARGIN, viewportHeight - MENU_MARGIN - MIN_MENU_HEIGHT * zoom),
+      );
   const availableLogicalHeight = Math.max(
     MIN_MENU_HEIGHT,
     (viewportHeight - top - MENU_MARGIN) / zoom,

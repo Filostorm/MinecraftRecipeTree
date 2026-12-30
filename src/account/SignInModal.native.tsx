@@ -1,11 +1,12 @@
 import {NativeUiScale} from '../ui/nativeUiScale';
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions} from 'react-native';
+import {Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from '../ui/safeArea';
 import {theme} from '../theme';
 import {useUser} from './UserContext';
-import {DiscordIcon} from '../components/DiscordIcon';
 import {EmailAccountForm} from './EmailAccountForm';
+import {ProviderSignInButtons} from './ProviderSignInButtons';
+import type {SignInProvider} from './signInProviders';
 
 export function SignInModal({visible, anchor, onClose}: {
   visible: boolean;
@@ -28,12 +29,12 @@ export function SignInModal({visible, anchor, onClose}: {
   const left = Math.max(insets.left + 12, Math.min(anchor.x + anchor.width - cardWidth, width - insets.right - cardWidth - 12));
   const top = Math.max(insets.top + 12, anchor.y + anchor.height + 12);
   const arrowLeft = Math.max(20, Math.min(cardWidth - 32, anchor.x + anchor.width / 2 - left - 6));
-  const startSignIn = () => {
+  const startSignIn = (provider: SignInProvider) => {
     if (pending) return;
     setPending(true);
     setError(null);
-    void account.signInWithDiscord().catch(cause => {
-      console.error('Native Discord sign-in failed.', cause);
+    void account.signInWithProvider(provider).catch(cause => {
+      console.error('Native account sign-in failed.', cause);
       setError(cause instanceof Error ? cause.message : 'Sign-in could not be completed.');
     }).finally(() => setPending(false));
   };
@@ -56,10 +57,7 @@ export function SignInModal({visible, anchor, onClose}: {
                 <Text style={styles.closeText}>✕</Text>
               </TouchableOpacity>
             </View>
-            <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled: pending, busy: pending}} disabled={pending} style={[styles.discordButton, pending && styles.pending]} onPress={startSignIn}>
-              {pending ? <ActivityIndicator color="#fff" /> : <DiscordIcon size={20} />}
-              <Text style={styles.discordLabel}>{pending ? 'Signing in…' : 'Continue with Discord'}</Text>
-            </TouchableOpacity>
+            <ProviderSignInButtons pending={pending} onSignIn={startSignIn} />
             {(error || account.error) && <Text style={styles.error} accessibilityRole="alert">{error ?? account.error}</Text>}
             <EmailAccountForm />
             </View></NativeUiScale>
@@ -82,9 +80,6 @@ const styles = StyleSheet.create({
   close: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
   closeText: {color: theme.textDim, fontSize: 18},
   detail: {color: theme.textDim, fontSize: 14, lineHeight: 20},
-  discordButton: {minHeight: 48, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: 8, backgroundColor: '#5865f2'},
-  discordLabel: {color: '#fff', fontSize: 15, fontWeight: '700'},
-  pending: {opacity: 0.7},
   footnote: {color: theme.textDim, fontSize: 12, lineHeight: 18},
   error: {color: theme.danger, fontSize: 13, lineHeight: 19},
 });

@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: theme.accent,
   },
-  chooseButtonText: {color: '#0b2613', fontSize: 15, fontWeight: '900'},
+  chooseButtonText: {color: theme.onAccent, fontSize: 15, fontWeight: '900'},
   disabled: {opacity: 0.5},
   statusCard: {
     marginTop: 16,

@@ -5,9 +5,8 @@ import {
   buildPortableTree,
   parsePortableTree,
   portableRecipeKey,
-  portableRecipeMatchesKey,
-  portableSelectionAsStored,
-  resolveConnectedPortableSelections,
+  portableRecipeNameFitsCategory,
+  portableRecipeNames,
 } from './portableTree.ts';
 
 test('reconstructs the exact 1.12 semantic identity for legacy hosted recipes', async () => {
@@ -29,28 +28,26 @@ test('reconstructs the exact 1.12 semantic identity for legacy hosted recipes', 
   );
 });
 
-test('matches the raw ProjectE identity emitted by the 1.12 viewer', async () => {
+test('recognizes legacy ProjectE recipe names and rules out other categories by name', async () => {
   const recipe = {
     id: 'projecte:emc/24f65000',
-    in: [[['emc|projecte:emc', 32]]],
-    out: [[['item|aether_legacy:dungeon_block:4', 1]]],
+    in: [[['item|minecraft:iron_ingot', 1]]],
+    out: [[['item|minecraft:gold_ingot', 1]]],
   };
-  assert.equal(
-    await portableRecipeMatchesKey(
-      'projecte:emc_transmutation',
-      recipe,
-      'projecte:emc/24f65000',
-    ),
-    true,
-  );
-  assert.equal(
-    await portableRecipeMatchesKey(
-      'projecte:emc_transmutation',
-      recipe,
-      'projecte:emc_transmutation|projecte:emc/24f65000',
-    ),
-    true,
-  );
+  assert.deepEqual(await portableRecipeNames('projecte:emc_transmutation', recipe), [
+    'projecte:emc_transmutation|projecte:emc/24f65000',
+    'projecte:emc/24f65000',
+  ]);
+  assert.deepEqual(await portableRecipeNames('minecraft.crafting', recipe), [
+    'minecraft.crafting|projecte:emc/24f65000',
+  ]);
+  assert.deepEqual(await portableRecipeNames('minecraft.crafting', {in: [], out: []}), []);
+
+  assert.ok(portableRecipeNameFitsCategory('minecraft.crafting|a:b', 'minecraft.crafting'));
+  assert.ok(!portableRecipeNameFitsCategory('minecraft.crafting|a:b', 'minecraft.smelting'));
+  assert.ok(!portableRecipeNameFitsCategory('minecraft.crafting_large|a:b', 'minecraft.crafting'));
+  assert.ok(portableRecipeNameFitsCategory('projecte:emc/24f65000', 'projecte:emc_transmutation'));
+  assert.ok(!portableRecipeNameFitsCategory('projecte:emc/24f65000', 'minecraft.crafting'));
 });
 
 const descriptor = {
@@ -84,8 +81,13 @@ test('round-trips a portable recipe tree with stable JEI recipe identities', () 
     '2026-08-01T00:00:00.000Z',
   );
   const parsed = parsePortableTree(JSON.stringify(share));
-  assert.equal(parsed.selections[0].source.recipeKey, 'minecraft:crafting|minecraft:stone');
-  assert.deepEqual(portableSelectionAsStored(parsed.selections[0], [3, 7]), session.selections[0]);
+  assert.deepEqual(parsed.selections, [
+    {
+      ...session.selections[0],
+      source: {...session.selections[0].source, recipeKey: 'minecraft:crafting|minecraft:stone'},
+    },
+  ]);
+  assert.deepEqual(parsed.productionPlan, session.productionPlan);
 });
 
 test('rejects oversized and unsupported payloads', () => {
@@ -108,11 +110,10 @@ test('accepts the ref-free payload emitted by the in-game JEI viewer', () => {
       source: {kind: 'recipe', recipeKey: 'minecraft:crafting|minecraft:stone'},
     }],
   }));
-  assert.equal(parsed.selections[0].source.ref, undefined);
-  assert.deepEqual(
-    portableSelectionAsStored(parsed.selections[0], [3, 7]).source,
-    {kind: 'recipe', ref: [3, 7]},
-  );
+  assert.deepEqual(parsed.selections[0].source, {
+    kind: 'recipe',
+    recipeKey: 'minecraft:crafting|minecraft:stone',
+  });
 });
 
 test('requires a shared history to match the selected pack publication and version', () => {
@@ -146,43 +147,5 @@ test('requires a shared history to match the selected pack publication and versi
       publicationId: 'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
     }),
     /different publication/,
-  );
-});
-
-test('keeps valid sibling recipes while removing unavailable branches and their descendants', async () => {
-  const recipe = (path, itemKey, recipeKey) => ({
-    path,
-    itemKey,
-    source: {kind: 'recipe', recipeKey},
-  });
-  const selections = [
-    recipe([], 'item|root', 'test|root'),
-    recipe([0], 'item|missing', 'test|missing'),
-    recipe([0, 0], 'item|orphan', 'test|orphan'),
-    recipe([1], 'item|sibling', 'test|sibling'),
-  ];
-  const resolvedKeys = [];
-  const result = await resolveConnectedPortableSelections(
-    selections,
-    async selection => {
-      resolvedKeys.push(selection.itemKey);
-      if (selection.itemKey === 'item|missing') {
-        throw new Error('Recipe is unavailable.');
-      }
-      return portableSelectionAsStored(selection, [1, resolvedKeys.length]);
-    },
-  );
-
-  assert.deepEqual(
-    result.selections.map(selection => selection.itemKey),
-    ['item|root', 'item|sibling'],
-  );
-  assert.deepEqual(resolvedKeys, ['item|root', 'item|missing', 'item|sibling']);
-  assert.deepEqual(
-    result.skipped.map(skipped => [skipped.selection.itemKey, skipped.reason]),
-    [
-      ['item|missing', 'unavailable'],
-      ['item|orphan', 'dependent'],
-    ],
   );
 });

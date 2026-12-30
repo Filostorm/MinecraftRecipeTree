@@ -109,22 +109,29 @@ function supabaseSecretKey(value: string | undefined): string {
   return value;
 }
 
-function displayNameFor(payload: JWTPayload): string {
-  const metadata = payload.user_metadata;
-  const record = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
-    ? metadata as Record<string, unknown>
-    : {};
-  const candidates = [
-    record.display_name,
-    record.full_name,
-    record.name,
-    record.user_name,
-    record.preferred_username,
-    payload.email,
+/**
+ * The name saved here appears on the public favorites list. Google and Apple supply a person's
+ * real name, so those accounts show one only when the player chose it or it came from Discord.
+ * An email address is never used.
+ */
+export function publicDisplayNameFor(payload: JWTPayload): string {
+  const metadata = metadataRecord(payload.user_metadata);
+  const appMetadata = metadataRecord(payload.app_metadata);
+  const providers = [
+    appMetadata.provider,
+    ...(Array.isArray(appMetadata.providers) ? appMetadata.providers : []),
   ];
-  const displayName = candidates.find(value => typeof value === 'string' && value.trim()) as
-    | string
-    | undefined;
+  const suppliesRealName = providers.includes('google') || providers.includes('apple');
+  const candidates = [
+    metadata.display_name,
+    metadataRecord(metadata.custom_claims).global_name,
+    ...(suppliesRealName
+      ? []
+      : [metadata.full_name, metadata.name, metadata.user_name, metadata.preferred_username]),
+  ];
+  const displayName = candidates.find(value => (
+    typeof value === 'string' && value.trim() && value.trim() !== payload.email
+  )) as string | undefined;
   const normalized = displayName?.trim() ?? 'Recipe Tree user';
   if (normalized.length > 80 || UNSAFE_DISPLAY_NAME_PATTERN.test(normalized)) {
     throw new Error('Supabase session contains an invalid display name.');
@@ -225,7 +232,7 @@ export async function currentUser(
     console.warn('A verified Supabase token did not contain an authenticated user identity.');
     return null;
   }
-  const displayName = displayNameFor(payload);
+  const displayName = publicDisplayNameFor(payload);
   const avatarUrl = discordAvatarUrlFor(payload);
   const avatarKey = avatarUrl
     ? await sha256Hex(new TextEncoder().encode(avatarUrl))

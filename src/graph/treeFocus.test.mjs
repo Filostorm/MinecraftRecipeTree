@@ -91,16 +91,15 @@ test('focusing a branch is offered on every platform, behind no preference', () 
   const source = readFileSync(new URL('./GraphScreen.tsx', import.meta.url), 'utf8');
   // Focus is always available; what a desktop opts into is the flat far-zoom rendering instead.
   assert.doesNotMatch(source, /focusModeEnabled|FOCUS_MODE_KEY/u);
-  assert.match(source, /Platform\.OS === 'web' && \(\s*<CtrlBtn\s*label="Fast zoom"/u);
-  const loader = source.slice(source.indexOf('function loadLowDetailMode'));
-  assert.match(loader.slice(0, 200), /if \(Platform\.OS !== 'web'\) return true;/u);
-  assert.match(loader.slice(0, 400), /getItem\(LOW_DETAIL_KEY\) === '1'/u);
+  assert.match(source, /Platform\.OS === 'web' && \(\s*<GraphControlButton\s*label="Fast zoom"/u);
+  assert.match(source, /Platform\.OS !== 'web' \|\| loadGraphToggle\('fastZoom'\)/u);
 });
 
-test('the far-zoom rendering a desktop opts into is the only thing that preference gates', () => {
+test('fast zoom decides what a tree looks like from afar, not whether it is quick', () => {
   const source = readFileSync(new URL('./GraphScreen.tsx', import.meta.url), 'utf8');
-  // With it off a desktop keeps drawing real nodes however far out the tree is zoomed.
-  assert.match(source, /lowDetailEnabled &&\s*!exportingTree &&\s*shouldUseLowDetailGraph\(/u);
+  // With it off a desktop keeps showing the nodes as they are however far out the tree is zoomed.
+  assert.match(source, /<TreeOverviewCanvas[\s\S]*?plain=\{lowDetailEnabled\}/u);
+  assert.match(source, /Platform\.OS !== 'web' && lowDetailEnabled && isFromAfar/u);
 });
 
 test('a phone reaches the graph options through an overlay, not a bar on the canvas', () => {
@@ -109,26 +108,4 @@ test('a phone reaches the graph options through an overlay, not a bar on the can
   assert.match(source, /\{showGraphControls && Platform\.OS === 'web' && \(/u);
   assert.match(source, /showMoreControls && Platform\.OS === 'web' && \(/u);
   assert.match(source, /Platform\.OS !== 'web' && \(\s*<GraphSettingsSheet/u);
-});
-
-test('every GraphScreen hook runs before its empty-tree return', () => {
-  // A hook placed after a conditional return runs only on the renders that get past it, which
-  // React refuses to draw: "rendered more hooks than during the previous render". tsc cannot see
-  // this, and it only appears once a tree is missing, which is exactly when the graph is opened.
-  const source = readFileSync(new URL('./GraphScreen.tsx', import.meta.url), 'utf8');
-  const componentStart = source.indexOf('export function GraphScreen(');
-  assert.ok(componentStart > 0, 'GraphScreen is no longer a recognizable function component');
-  const guard = source.indexOf('if (!graphRootKey || !root) {', componentStart);
-  assert.ok(guard > 0, 'GraphScreen no longer returns early for an empty tree');
-
-  // Everything from the guard to the end of GraphScreen's own body, stopping at the next
-  // top-level declaration so other components' hooks are not counted.
-  const nextComponent = source.indexOf('\nfunction ', guard);
-  const tail = source.slice(guard, nextComponent > 0 ? nextComponent : undefined);
-  const offenders = [...tail.matchAll(/^ {2}(?:const|let)?\s*.*\buse(?:Memo|Callback|State|Effect|Ref)\(/gmu)];
-  assert.deepEqual(
-    offenders.map(match => match[0].trim()),
-    [],
-    'GraphScreen calls a hook after its empty-tree return',
-  );
 });

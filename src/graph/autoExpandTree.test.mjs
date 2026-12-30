@@ -81,60 +81,48 @@ test('auto expand does not report recipes that failed to attach a source', async
   assert.deepEqual(expanded, []);
 });
 
-test('paces an unlimited traversal in batches without dropping newly revealed nodes', async () => {
-  const root = item('root', 'item|test:0');
-  const batches = [];
-
-  const expanded = await autoExpandPreferredNodes(
-    root,
-    node => Number(node.key.split(':').at(-1)) < 5 ? 'recipe' : null,
+/** A chain of items, each made from the next, that ends after the given number of recipes. */
+function expandChain(length, options) {
+  const depth = node => Number(node.key.split(':').at(-1));
+  return autoExpandPreferredNodes(
+    item('root', 'item|test:0'),
+    node => (depth(node) < length ? 'recipe' : null),
     async node => {
-      const index = Number(node.key.split(':').at(-1));
       node.source = {
         id: `${node.id}.s`,
         kind: 'recipe',
-        inputs: [item(`${node.id}.s.0`, `item|test:${index + 1}`)],
+        inputs: [item(`${node.id}.s.0`, `item|test:${depth(node) + 1}`)],
       };
     },
-    {
-      batchSize: 2,
-      onBatch: progress => batches.push({...progress}),
-    },
+    options,
   );
+}
 
-  assert.equal(expanded.length, 5);
-  assert.deepEqual(batches, [
-    {appliedSourceCount: 2, expandedRecipeCount: 2},
-    {appliedSourceCount: 4, expandedRecipeCount: 4},
-    {appliedSourceCount: 5, expandedRecipeCount: 5},
-  ]);
+test('waits for the caller after every recipe, and only then goes on', async () => {
+  const events = [];
+  const expanded = await expandChain(3, {
+    shouldContinue: () => {
+      events.push('asked');
+      return true;
+    },
+    onStep: async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      events.push('drawn');
+    },
+  });
+  assert.equal(expanded.length, 3);
+  assert.deepEqual(events, ['asked', 'drawn', 'asked', 'drawn', 'asked', 'drawn', 'asked']);
 });
 
-test('stops between paced batches when the active run is cancelled', async () => {
-  const root = item('root', 'item|test:0');
+test('stops between two recipes when the run is cancelled, and keeps what it added', async () => {
   let running = true;
-
-  const expanded = await autoExpandPreferredNodes(
-    root,
-    node => Number(node.key.split(':').at(-1)) < 5 ? 'recipe' : null,
-    async node => {
-      const index = Number(node.key.split(':').at(-1));
-      node.source = {
-        id: `${node.id}.s`,
-        kind: 'recipe',
-        inputs: [item(`${node.id}.s.0`, `item|test:${index + 1}`)],
-      };
+  const expanded = await expandChain(5, {
+    shouldContinue: () => running,
+    onStep: () => {
+      running = false;
     },
-    {
-      batchSize: 2,
-      shouldContinue: () => running,
-      onBatch: () => {
-        running = false;
-      },
-    },
-  );
-
-  assert.equal(expanded.length, 2);
+  });
+  assert.equal(expanded.length, 1);
 });
 
 test('community auto expand stays enabled after a completed run until toggled off', () => {

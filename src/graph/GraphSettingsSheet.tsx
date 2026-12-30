@@ -112,7 +112,7 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
     backgroundColor: theme.panelAlt,
   },
-  rowActive: {borderColor: theme.accent, backgroundColor: '#173724'},
+  rowActive: {borderColor: theme.accent, backgroundColor: theme.accentPanel},
   rowCopy: {flex: 1, minWidth: 0},
   rowLabel: {color: theme.text, fontSize: 14, fontWeight: '700'},
   rowLabelActive: {color: theme.accent},

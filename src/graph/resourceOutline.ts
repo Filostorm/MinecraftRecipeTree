@@ -39,6 +39,24 @@ export interface ResourceOutlineRow {
   retentionUses?: number;
 }
 
+/** Every read of the tree builds its rows anew, so rows are compared by what they say. */
+export function sameOutlineRow(left: ResourceOutlineRow, right: ResourceOutlineRow): boolean {
+  const keys = Object.keys(left) as (keyof ResourceOutlineRow)[];
+  return (
+    keys.length === Object.keys(right).length && keys.every(key => left[key] === right[key])
+  );
+}
+
+const OUTLINE_INDENT = 18;
+/** How much of the screen the deepest row may give up to its indent. */
+const OUTLINE_INDENT_SHARE = 0.3;
+
+/** The indent per level: smaller where a deep tree would otherwise push its names off a phone. */
+export function outlineIndentStep(rows: readonly ResourceOutlineRow[], width: number): number {
+  const deepest = rows.reduce((depth, row) => Math.max(depth, row.depth), 1);
+  return Math.min(OUTLINE_INDENT, Math.max(2, (width * OUTLINE_INDENT_SHARE) / deepest));
+}
+
 /** Which of the two lists a row belongs to. */
 export type ResourceOutlineKind = 'consumed' | 'catalyst';
 
@@ -78,7 +96,11 @@ export function isOutlineBranch(node: ItemTreeNode): boolean {
   return node.source !== undefined || node.collapsedSource !== undefined;
 }
 
-function requiredAmount(node: ItemTreeNode, amounts?: ReadonlyMap<string, number | null>): number | null {
+/** How many of a node the whole tree asks for, or null when the pack does not say. */
+export function outlineAmount(
+  node: ItemTreeNode,
+  amounts?: ReadonlyMap<string, number | null>,
+): number | null {
   // A calculated null is explicitly unknown, not permission to use an unscaled per-craft count.
   return amounts?.has(node.id) ? amounts.get(node.id)! : node.amount ?? null;
 }
@@ -100,8 +122,8 @@ export function resourceOutlineRows(
     const sorted = inputs
       .filter(child => catalysts?.has(child.id) !== true)
       .sort((left, right) => {
-        const l = requiredAmount(left, requiredByNode);
-        const r = requiredAmount(right, requiredByNode);
+        const l = outlineAmount(left, requiredByNode);
+        const r = outlineAmount(right, requiredByNode);
         if (l == null || r == null) {
           if (l == null && r == null) return left.key.localeCompare(right.key);
           return l == null ? 1 : -1;
@@ -122,7 +144,7 @@ export function resourceOutlineRows(
         key: child.key,
         ...(child.tag === undefined ? {} : {tag: child.tag}),
         depth,
-        amount: requiredAmount(child, requiredByNode),
+        amount: outlineAmount(child, requiredByNode),
         variants: child.variantCount ?? 1,
         expanded: child.source !== undefined,
         collapsed: child.source === undefined && child.collapsedSource !== undefined,
@@ -149,6 +171,35 @@ export function outlineResourceRows(
   return rows.filter(row => !row.expanded);
 }
 
+export interface GatherableOptions {
+  byproductCoverageByNode?: ReadonlyMap<string, NodeByproductCoverage>;
+  /** One list's worth, or the whole tree when it is left out. */
+  kind?: ResourceOutlineKind;
+  catalysts?: CatalystItems;
+}
+
+/**
+ * Whether a node is itself something to go and get: the ends of the tree, and any tool. Covered by a
+ * byproduct is not, so turning byproducts on moves the count as well as the amounts.
+ */
+function isGatherable(
+  node: ItemTreeNode,
+  {byproductCoverageByNode, kind, catalysts}: GatherableOptions,
+): boolean {
+  if (isByproductCovered(byproductCoverageByNode?.get(node.id))) return false;
+  if (catalysts?.has(node.id) === true) return kind !== 'consumed';
+  return kind !== 'catalyst' && !isOutlineBranch(node);
+}
+
+/**
+ * A tool is the end of its own list: whether it is bought or built, what the tools list asks for is
+ * the tool. Its ingredients belong to the materials list, which is why the walk carries on through
+ * it there -- moving an item between lists moves that item, not the work under it.
+ */
+function countsWhatIsBelow(node: ItemTreeNode, {kind, catalysts}: GatherableOptions): boolean {
+  return kind !== 'catalyst' || catalysts?.has(node.id) !== true;
+}
+
 /**
  * Every gatherable item beneath a node: the ends of its branch, which are the things a person
  * actually collects. It follows a folded subtree as well as an open one, so ticking a section that
@@ -160,43 +211,51 @@ export function outlineResourceRows(
  * keyed by item, one tick would have struck off both and the list would have read half done. The
  * flat totals still add them together, which is the right answer to a different question.
  */
-export interface GatherableOptions {
-  byproductCoverageByNode?: ReadonlyMap<string, NodeByproductCoverage>;
-  /** One list's worth, or the whole tree when it is left out. */
-  kind?: ResourceOutlineKind;
-  catalysts?: CatalystItems;
-}
-
 export function gatherableNodeIdsUnder(
   node: ItemTreeNode,
   options: GatherableOptions = {},
 ): string[] {
-  const {byproductCoverageByNode, kind, catalysts} = options;
-  const isCatalyst = (current: ItemTreeNode) => catalysts?.has(current.id) === true;
-  // Covered by a byproduct is not something to go and get, so turning byproducts on moves the count
-  // as well as the amounts.
-  const covered = (current: ItemTreeNode) =>
-    isByproductCovered(byproductCoverageByNode?.get(current.id));
   const nodeIds: string[] = [];
   const visit = (current: ItemTreeNode) => {
-    // A tool is the end of its own list: whether it is bought or built, what the tools list asks
-    // for is the tool. Its ingredients belong to the materials list, which is why the walk carries
-    // on through it there -- moving an item between lists moves that item, not the work under it.
-    if (isCatalyst(current)) {
-      if (kind !== 'consumed' && !covered(current)) nodeIds.push(current.id);
-      if (kind === 'catalyst') return;
-    }
-    const source = current.source ?? current.collapsedSource;
-    if (!source) {
-      if (!isCatalyst(current) && kind !== 'catalyst' && !covered(current)) {
-        nodeIds.push(current.id);
-      }
-      return;
-    }
-    for (const child of source.inputs) visit(child);
+    if (isGatherable(current, options)) nodeIds.push(current.id);
+    if (!countsWhatIsBelow(current, options)) return;
+    for (const child of (current.source ?? current.collapsedSource)?.inputs ?? []) visit(child);
   };
   visit(node);
   return nodeIds;
+}
+
+/** How much of what is gatherable beneath a node has been gathered. */
+export interface BranchProgress {
+  gathered: number;
+  total: number;
+}
+
+/**
+ * The progress of every branch at once, by node id. Asking for each row's own branch in turn walks
+ * the tree once per row, which on a tree of thousands froze the page for a second at every edit.
+ */
+export function branchProgress(
+  root: ItemTreeNode,
+  gathered: ReadonlySet<string>,
+  options: GatherableOptions = {},
+): ReadonlyMap<string, BranchProgress> {
+  const progress = new Map<string, BranchProgress>();
+  const visit = (node: ItemTreeNode): BranchProgress => {
+    const total = isGatherable(node, options) ? 1 : 0;
+    const branch = {total, gathered: total === 1 && gathered.has(node.id) ? 1 : 0};
+    const adds = countsWhatIsBelow(node, options);
+    for (const child of (node.source ?? node.collapsedSource)?.inputs ?? []) {
+      const below = visit(child);
+      if (!adds) continue;
+      branch.total += below.total;
+      branch.gathered += below.gathered;
+    }
+    progress.set(node.id, branch);
+    return branch;
+  };
+  visit(root);
+  return progress;
 }
 
 /**

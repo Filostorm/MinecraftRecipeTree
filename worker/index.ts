@@ -30,6 +30,8 @@ import {
   RECIPE_RETENTION_REPORTS_ROUTE,
   handleRecipeRetentionReports,
 } from './recipeRetentionReports.ts';
+import {SIGN_IN_ROUTE_PREFIX} from '../src/account/signInRoutes.ts';
+import {handleSignIn} from './signIn.ts';
 import {AUTH_ROUTE_PREFIX, handleUserAccounts, supabaseProjectUrl} from './userAccounts.ts';
 import {
   ACCOUNT_LINK_PAGE,
@@ -197,6 +199,7 @@ async function dispatchRequest(
   if (url.pathname === RECIPE_RETENTION_REPORTS_ROUTE) {
     return handleRecipeRetentionReports(request, runtime, url);
   }
+  if (url.pathname.startsWith(SIGN_IN_ROUTE_PREFIX)) return handleSignIn(request, runtime, url);
   if (url.pathname.startsWith(AUTH_ROUTE_PREFIX)) {
     return handleUserAccounts(request, runtime, url);
   }

@@ -14,7 +14,7 @@ export interface OpenGraphTree {
   /** Exact recipe requested from an item-detail recipe card, for this tree only. */
   recipeRef: RecipeRef | null;
   direction: GraphDirection;
-  /** Bumped to force this tree's own remount (e.g. a direction change) without touching others. */
+  /** Bumped to give this tree a new screen (e.g. for a direction change) without touching others. */
   requestId: number;
 }
 
@@ -69,11 +69,10 @@ interface Ui {
   closeGraphTree(id: number): void;
   /** Opens a new tree (appended after the active one) without replacing what's already open. */
   openRecipeInGraph(key: string, ref: RecipeRef, direction?: GraphDirection): void;
-  /** Forgets the recipe a tree was opened with, so clearing it can't be undone by a remount. */
-  clearGraphTreeRecipe(id: number): void;
   /** Hydrates a saved graph as the one open tree, without changing the user's active workspace tab. */
   restoreGraph(key: string, direction: GraphDirection, buildId?: string): number;
-  changeGraphDirection(id: number, direction: GraphDirection): void;
+  /** Starts a tree over in another direction, from `recipeRef` if given. */
+  changeGraphDirection(id: number, direction: GraphDirection, recipeRef?: RecipeRef | null): void;
   /**
    * Opens an account-synced tree beside what is already open and focuses it, without switching
    * the workspace tab. Its content arrives through a recipe import job for the returned ID.
@@ -182,11 +181,6 @@ export function UiProvider({children}: {children: React.ReactNode}) {
   const setActiveGraphTree = useCallback((id: number) => {
     setActiveGraphTreeId(id);
   }, []);
-  const clearGraphTreeRecipe = useCallback((id: number) => {
-    setOpenGraphTrees(trees =>
-      trees.map(tree => (tree.id === id ? {...tree, recipeRef: null} : tree)),
-    );
-  }, []);
   const closeGraphTree = useCallback((id: number) => {
     setOpenGraphTrees(trees => {
       const next = trees.filter(tree => tree.id !== id);
@@ -198,15 +192,16 @@ export function UiProvider({children}: {children: React.ReactNode}) {
       return next;
     });
   }, []);
-  const changeGraphDirection = useCallback((id: number, direction: GraphDirection) => {
-    setOpenGraphTrees(trees =>
-      trees.map(tree =>
-        tree.id === id
-          ? {...tree, recipeRef: null, direction, requestId: tree.requestId + 1}
-          : tree,
-      ),
-    );
-  }, []);
+  const changeGraphDirection = useCallback(
+    (id: number, direction: GraphDirection, recipeRef: RecipeRef | null = null) => {
+      setOpenGraphTrees(trees =>
+        trees.map(tree =>
+          tree.id === id ? {...tree, recipeRef, direction, requestId: tree.requestId + 1} : tree,
+        ),
+      );
+    },
+    [],
+  );
 
   const value = useMemo<Ui>(
     () => ({
@@ -222,7 +217,6 @@ export function UiProvider({children}: {children: React.ReactNode}) {
       setActiveGraphTree,
       closeGraphTree,
       openRecipeInGraph,
-      clearGraphTreeRecipe,
       restoreGraph,
       changeGraphDirection,
       openSyncedGraphTree,
@@ -238,7 +232,6 @@ export function UiProvider({children}: {children: React.ReactNode}) {
       activeGraphTreeId,
       setActiveGraphTree,
       closeGraphTree,
-      clearGraphTreeRecipe,
       changeGraphDirection,
       animateMobs,
       openItem,

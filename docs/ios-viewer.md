@@ -20,10 +20,22 @@ npm run ios:nemo
 `ios:nemo` creates a Release build with its JS bundle embedded, so the phone does not
 need Metro or the Mac after installation. It requires Nemo to be paired, available,
 and unlocked for the launch. This is a development-signed install, not an App Store release.
+The script regenerates `ios/` first, so changes to `app.json` and its plugins always apply.
 Generated `ios/` files remain ignored; Expo app configuration and dependencies are tracked.
+
+iOS 27 closes an app built with Xcode 27.2 at launch unless it uses the scene life cycle, which
+Expo 56 does not set up. `plugins/withSceneLifecycle.cjs` adds it to the generated project.
 
 ## Accounts and local packs
 
+- Discord, Google and Apple are offered next to email, on the website and in the app. Every
+  provider opens at `/api/auth/sign-in/start` on the Recipe Tree site, so the iPhone's prompt names
+  that site instead of the account service. **Deploy the site before a build that uses the
+  route.** Google also returns there (`/api/auth/sign-in/google`), which is what its page
+  shows. Its web client needs that address, for production, beta and `http://localhost:8787`,
+  under Authorized redirect URIs. The reply is a signed identity token tied to a secret that
+  stays on the device; no Google client secret is involved. Discord and Apple return to the
+  account service. Apple's page shows the name of the Services ID shared with Commander Toolbox.
 - Discord uses the existing Supabase project through iOS's system authentication session.
   PKCE uses native entropy and SHA-256; the browser will not open if the authorization
   request has a weaker challenge method. Session tokens and PKCE verifiers use Keychain.
@@ -56,6 +68,12 @@ Generated `ios/` files remain ignored; Expo app configuration and dependencies a
 - Expo's SQLite-backed `localStorage` preserves the existing graph session, recent history,
   preferred sources and recipe-stage storage contracts. It does not imply cloud history sync.
 - Portable `.mrtree.json` files use the native file share sheet and Files picker.
+
+## Large trees
+
+The tree has a map (Map, bottom left): bubbles or boxes sized by the required amount and coloured
+by how often an item is used. `node --test "src/graph/*.test.mjs"` covers its layout. The map is
+the view for trees that cannot fit the screen; the tree itself opens at the starting item.
 
 ## Automatic tree-history sync feasibility
 

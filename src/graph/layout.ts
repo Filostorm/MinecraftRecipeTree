@@ -28,8 +28,9 @@ export const ROOT_SOURCE_ACTIONS_HEIGHT = 46;
 /** Standalone controls shown around a collapsed/compact starting item. */
 export const ROOT_ATTACHED_ACTIONS_WIDTH = 220;
 export const ROOT_ATTACHED_ACTIONS_HEIGHT = 62;
-/** Vertical gap between tree levels (rows). */
 /**
+ * Vertical gap between tree levels (rows).
+ *
  * Every child's edge radiates from the same point on its parent, so on a wide level those
  * segments leave at nearly the same angle and visually merge. Elbow routing is the usual answer
  * and was tried here: shared horizontal rows made unrelated branches look connected wherever two

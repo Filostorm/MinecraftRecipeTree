@@ -15,6 +15,7 @@ import {useData} from '../data/DataContext';
 import type {ItemTreeNode} from './model';
 import type {NodeContextMenuPlacement} from './nodeContextMenu';
 import {theme} from '../theme';
+import {controlState} from '../ui/controlState';
 
 /**
  * The menu a node opens on a long press or a right click. It lives here rather than inside
@@ -69,17 +70,28 @@ export function NodeActionMenu({
   treatAsTool?: {isTool: boolean; onPress: () => void};
 }) {
   const data = useData();
+  const looksLike = (itemKey: string) => {
+    const item = data.itemsByKey.get(itemKey);
+    return item ? `${item.t ?? 'item'}\u0000${item.id}\u0000${item.n}` : itemKey;
+  };
+  // Of variants that look the same one is listed: the chosen one, where it is among them.
+  const chosenLook = looksLike(node.key);
   const alternatives = Array.from(
     new Map(
       (node.alternatives ?? []).map(itemKey => {
-        const item = data.itemsByKey.get(itemKey);
-        const identity = item
-          ? `${item.t ?? 'item'}\u0000${item.id}\u0000${item.n}`
-          : itemKey;
-        return [identity, itemKey] as const;
+        const look = looksLike(itemKey);
+        return [look, look === chosenLook ? node.key : itemKey] as const;
       }),
     ).values(),
   );
+  useEffect(() => {
+    if (Platform.OS !== 'web') return undefined;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [onClose]);
   const itemName = data.itemsByKey.get(node.key)?.n ?? node.key;
   const hasSelectedRecipe = !!node.source || !!node.deferredRecipeExpansion;
   const isRoot = node.id === 'root';
@@ -103,7 +115,7 @@ export function NodeActionMenu({
         pointerEvents="box-none"
         style={[
           styles.nodeActionAnchor,
-          {left: placement.left, top: placement.top},
+          {left: placement.left, top: placement.top, bottom: placement.bottom},
         ]}>
         <Pressable
           accessibilityRole="menu"
@@ -140,7 +152,7 @@ export function NodeActionMenu({
                   <TouchableOpacity
                     key={itemKey}
                     accessibilityRole="button"
-                    accessibilityState={{selected: itemKey === node.key}}
+                    {...controlState({selected: itemKey === node.key})}
                     style={[
                       styles.nodeAlternativeRow,
                       itemKey === node.key && styles.nodeAlternativeRowSelected,
@@ -330,7 +342,7 @@ const styles = StyleSheet.create({
     borderColor: theme.accent,
     backgroundColor: theme.accent,
   },
-  nodeActionAmountButtonPrimaryText: {color: '#0b1610'},
+  nodeActionAmountButtonPrimaryText: {color: theme.onAccent},
   nodeActionAmountButtonText: {color: theme.text, fontSize: 18, fontWeight: '800'},
   nodeActionAmountInput: {
     flex: 1,
@@ -340,7 +352,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: theme.border,
     color: theme.text,
-    backgroundColor: '#0f141b',
+    backgroundColor: theme.well,
     fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
@@ -360,7 +372,7 @@ const styles = StyleSheet.create({
   nodeActionButtonDanger: {borderColor: theme.warn},
   nodeActionButtonDangerText: {color: theme.warn, fontSize: 13, fontWeight: '700'},
   nodeActionButtonHint: {color: theme.textDim, fontSize: 10, marginTop: 2},
-  nodeActionButtonPrimary: {borderColor: theme.accent, backgroundColor: '#173724'},
+  nodeActionButtonPrimary: {borderColor: theme.accent, backgroundColor: theme.accentPanel},
   nodeActionButtonPrimaryHint: {color: theme.text, fontSize: 10, marginTop: 2},
   nodeActionButtonPrimaryText: {color: theme.accent, fontSize: 13, fontWeight: '800'},
   nodeActionButtonText: {color: theme.text, fontSize: 13, fontWeight: '700'},

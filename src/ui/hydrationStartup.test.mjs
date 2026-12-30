@@ -7,6 +7,7 @@ import React from 'react';
 import {renderToString} from 'react-dom/server';
 import * as catalog from '../data/datasetCatalog.ts';
 import * as published from '../data/publishedDatasetCatalog.ts';
+import * as settingsEvents from '../sync/settingsEvents.ts';
 
 const descriptor = {slug:'test', displayName:'Test', minecraftVersion:'1.12.2', packVersion:'1', publicationId:'a'.repeat(64), previewAssetSetId:'b'.repeat(64), isDefault:true};
 function load(relativePath, browser = false, native = false) {
@@ -23,6 +24,7 @@ function load(relativePath, browser = false, native = false) {
       if (name === './datasetCatalog') return catalog;
       if (name === './publishedDatasetCatalog') return published;
       if (name === './localPackStorage') return {};
+      if (name === '../sync/settingsEvents') return settingsEvents;
       throw new Error(`Unexpected dependency ${name}`);
     },
   };

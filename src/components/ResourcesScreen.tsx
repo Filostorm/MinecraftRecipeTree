@@ -1,9 +1,9 @@
 import React, {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -14,8 +14,8 @@ import {InterfaceScaleContext, Modal} from '../ui/nativeUiScale';
 import {signalTarget} from '../analytics/signal';
 import {useData} from '../data/DataContext';
 import {displayIngredientName} from '../data/ingredientTags';
-import {formatIngredientQuantity} from '../data/ingredientQuantities';
-import {useGraphTotals} from '../graph/GraphTotalsContext';
+import {formatFullQuantity, formatIngredientQuantity} from '../data/ingredientQuantities';
+import {useGraphTotals, type GraphTotalsSnapshot} from '../graph/GraphTotalsContext';
 import {useCatalystItems} from '../graph/catalystItems';
 import {resourceNodesById, resourceCompletionIdentity} from '../graph/resourceIdentity';
 import {NodeActionMenu} from '../graph/NodeActionMenu';
@@ -23,114 +23,120 @@ import {
   nodeContextMenuPlacement,
   type NodeContextAnchor,
 } from '../graph/nodeContextMenu';
-import {findTreeNodeById} from '../graph/treeFocus';
+import type {ItemTreeNode} from '../graph/model';
 import {
+  branchProgress,
   filterOutlineRows,
   gatherableNodeIdsUnder,
+  outlineAmount,
+  outlineIndentStep,
   resourceOutlineRows,
+  sameOutlineRow,
+  type BranchProgress,
   type ResourceOutlineKind,
   type ResourceOutlineRow,
 } from '../graph/resourceOutline';
-import {
-  loadCompletedResources,
-  persistCompletedResources,
-  resourceProgressKey,
-  countableCompleted,
-  gatheredPercentage,
-  withResourcesCompleted,
-} from '../graph/resourceProgress';
-import type {TreeTotal} from '../graph/treeTotals';
+import {gatheredPercentage, useCompletedResources} from '../graph/resourceProgress';
 import {theme} from '../theme';
 import {useUi} from '../ui/UiContext';
 import {ItemIcon} from './ItemIcon';
+
+const NO_IDS: ReadonlySet<string> = new Set();
+const NO_PROGRESS: ReadonlyMap<string, BranchProgress> = new Map();
+const NOTHING_GATHERED: BranchProgress = {gathered: 0, total: 0};
+
+const outlineRowKey = (row: ResourceOutlineRow) => row.nodeId;
+
+/** The latest value while active, and after that the last one from then. */
+function useWhileActive<Value>(value: Value, active: boolean): Value | null {
+  const shownRef = useRef<Value | null>(null);
+  if (active) shownRef.current = value;
+  return shownRef.current;
+}
+
+/** What a tick records: the place in the tree and how many it asks for. */
+function tickIdentity(node: ItemTreeNode, {totals}: GraphTotalsSnapshot): string {
+  return resourceCompletionIdentity(node, outlineAmount(node, totals.requiredByNode));
+}
 
 /**
  * The tree's raw materials as a checklist: what it needs, how far through gathering it you are,
  * and a way back into the tree for anything you would rather craft than mine. Tapping a resource
  * opens it in the tree exactly as the old totals panel did; the tick is what this adds.
  */
-export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
+export function ResourcesScreen({
+  contentZoom = 1,
+  isActive,
+}: {
+  contentZoom?: number;
+  /** Mounted behind the other tabs too, where it does no work until it is shown again. */
+  isActive: boolean;
+}) {
   const data = useData();
   const {setTab} = useUi();
-  const {snapshot} = useGraphTotals();
-  const [storedCompleted, setStoredCompleted] = useState<ReadonlySet<string>>(() => new Set());
-
+  const snapshot = useWhileActive(useGraphTotals().snapshot, isActive);
   const rootKey = snapshot?.root?.buildId ?? snapshot?.rootKey ?? null;
-  const progressKey = rootKey ? resourceProgressKey(data.descriptor, rootKey) : null;
-  useEffect(() => {
-    setStoredCompleted(
-      rootKey && progressKey ? loadCompletedResources(data.descriptor, rootKey) : new Set(),
-    );
-    // progressKey is the identity of the list being tracked; the descriptor object behind it is
-    // replaced on unrelated context updates and must not reload on its own.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progressKey]);
+  const [storedCompleted, completeResources] = useCompletedResources(data.descriptor, rootKey);
 
   const [listKind, setListKind] = useState<ResourceOutlineKind>('consumed');
   // Which items the user has moved to the tools list, shared with the tree so the two cannot
   // disagree. Nothing arrives there on its own: a pack saying a recipe keeps an item describes the
   // craft, not how someone wants to shop for it.
   const {catalysts: catalystMarks, isCatalyst} = useCatalystItems(data.descriptor, rootKey);
-  const nodes = useMemo(() => resourceNodesById(snapshot?.root ?? null), [snapshot, snapshot?.version]);
-  const catalysts = useMemo(() => new Set(
-    [...nodes.values()].filter(isCatalyst).map(node => node.id),
-  ), [nodes, isCatalyst, catalystMarks]);
-  const completionKeys = useMemo(() => new Map([...nodes.values()].map(node => [
-    node.id,
-    resourceCompletionIdentity(node, snapshot?.totals.requiredByNode.has(node.id)
-      ? snapshot.totals.requiredByNode.get(node.id)!
-      : node.amount ?? null),
-  ])), [nodes, snapshot]);
-  const completed = useMemo(() => new Set([...completionKeys]
-    .filter(([, key]) => storedCompleted.has(key)).map(([id]) => id)), [completionKeys, storedCompleted]);
-  const window = useWindowDimensions();
-  const interfaceScale = useContext(InterfaceScaleContext);
-  const outline = useMemo(
+  // The tree is edited in place, so everything read from it goes by the snapshot, not by the root.
+  const nodes = useMemo(() => resourceNodesById(snapshot?.root ?? null), [snapshot]);
+  const catalysts = useMemo(
     () =>
-      snapshot
-        ? resourceOutlineRows(snapshot.root, {
-            requiredByNode: snapshot.totals.requiredByNode,
-            byproductCoverageByNode: snapshot.totals.byproductCoverageByNode,
-            visibleNodeIds: snapshot.visibleNodeIds,
-            catalysts,
-          })
-        : [],
-    // version: the tree is edited in place, so its identity alone does not change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [catalysts, snapshot, snapshot?.version],
+      catalystMarks.size === 0
+        ? NO_IDS
+        : new Set([...nodes.values()].filter(isCatalyst).map(node => node.id)),
+    [catalystMarks, isCatalyst, nodes],
   );
-  const rows = useMemo(
-    () => filterOutlineRows(outline, listKind, catalysts),
-    [catalysts, listKind, outline],
-  );
+  // A tick for something the tree no longer needs stays in storage -- collapsing a branch should
+  // not forget it was gathered -- but only the nodes that are here can be counted.
+  const completed = useMemo(() => {
+    if (!snapshot || storedCompleted.size === 0) return NO_IDS;
+    const gathered = [...nodes.values()].filter(node =>
+      storedCompleted.has(tickIdentity(node, snapshot)),
+    );
+    return new Set(gathered.map(node => node.id));
+  }, [nodes, snapshot, storedCompleted]);
+  const rows = useMemo(() => {
+    if (!snapshot) return [];
+    const outline = resourceOutlineRows(snapshot.root, {
+      requiredByNode: snapshot.totals.requiredByNode,
+      byproductCoverageByNode: snapshot.totals.byproductCoverageByNode,
+      visibleNodeIds: snapshot.visibleNodeIds,
+      catalysts,
+    });
+    return filterOutlineRows(outline, listKind, catalysts);
+  }, [catalysts, listKind, snapshot]);
   /**
    * Progress is counted per list. A tool is needed once however much is being built, so counting
    * one machine as far as four hundred ingots would flatter or bury the real work; and a list that
    * ignored tools could read finished while the build still cannot start.
    */
-  const gatherableIn = useCallback(
+  const progressIn = useCallback(
     (kind: ResourceOutlineKind) =>
       snapshot?.root
-        ? gatherableNodeIdsUnder(snapshot.root, {
+        ? branchProgress(snapshot.root, completed, {
             byproductCoverageByNode: snapshot.totals.byproductCoverageByNode,
             kind,
             catalysts,
           })
-        : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- version tracks in-place tree edits.
-    [catalysts, snapshot, snapshot?.version],
+        : NO_PROGRESS,
+    [catalysts, completed, snapshot],
   );
-  const catalystNodeIds = useMemo(() => gatherableIn('catalyst'), [gatherableIn]);
-  const gatherable = useMemo(
-    () => gatherableIn(listKind),
-    [gatherableIn, listKind],
+  const materials = useMemo(() => progressIn('consumed'), [progressIn]);
+  const tools = useMemo(
+    () => (catalysts.size === 0 ? NO_PROGRESS : progressIn('catalyst')),
+    [catalysts, progressIn],
   );
-  // A tick for something the tree no longer needs stays in storage -- collapsing a branch should
-  // not forget it was gathered -- but it cannot count towards a list it is no longer on.
-  const countable = useMemo(
-    () => countableCompleted(gatherable, completed),
-    [completed, gatherable],
-  );
+  const rootId = snapshot?.root?.id ?? '';
+  const materialTotal = materials.get(rootId) ?? NOTHING_GATHERED;
+  const toolTotal = tools.get(rootId) ?? NOTHING_GATHERED;
+  const rowProgress = listKind === 'catalyst' ? tools : materials;
+
   // Icon size is pixel-grid aligned, and constant per render rather than recomputed per row.
   const iconSize = 32 * Math.max(1, Math.round(contentZoom));
   // A lookup can take long enough to look like nothing happened, and the spinner that covers it
@@ -144,21 +150,17 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
   // find starts none, and a spinner keyed only on the tap would then never have anything to stop
   // it: the row span forever on the one item guaranteed never to load.
   const pendingLookupKey = lookupPending ? pendingKey : null;
-  const percentage = gatheredPercentage(gatherable, countable);
 
-
-  // Deliberately does not switch tabs: choosing a recipe here updates the tree in the background
-  // and this list re-reads the totals that come back from it.
-  // Held in refs so these keep one identity: the snapshot changes with every tree edit, and
+  // Held in refs so the handlers keep one identity: the snapshot changes with every tree edit, and
   // handlers that changed with it would re-render every memoized row for a one-row change.
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
-  const nodeById = useCallback((nodeId: string) => {
-    const current = snapshotRef.current;
-    return current ? findTreeNodeById(current.root, nodeId) : null;
-  }, []);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const nodeById = useCallback((nodeId: string) => nodesRef.current.get(nodeId) ?? null, []);
   // One collapse, shared with the tree: folding a section here is the same act as folding that
-  // node on the canvas, so neither view can disagree with the other about what is open.
+  // node on the canvas, so neither view can disagree with the other about what is open. It does not
+  // switch tabs: the tree updates behind, and this list re-reads what comes back from it.
   const toggleRow = useCallback(
     (nodeId: string) => {
       const node = nodeById(nodeId);
@@ -166,60 +168,89 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
     },
     [nodeById],
   );
-  // A row with no recipe yet: ask the tree to choose one, which is what the picker is for.
-  /**
-   * A row's tick covers everything under it: a section is ticked when its whole branch is, and
-   * ticking one ticks the branch in a single write rather than a hundred.
-   */
-  const nodeIdsFor = useCallback(
-    (row: ResourceOutlineRow) => {
-      const node = nodeById(row.nodeId);
-      const coverage = snapshotRef.current?.totals.byproductCoverageByNode;
-      // Scoped to the list on screen: ticking a section in Items must not strike off the tools
-      // inside it, which are a different list with its own progress.
-      return node
-        ? gatherableNodeIdsUnder(node, {
-            byproductCoverageByNode: coverage,
-            kind: listKind,
-            catalysts,
-          })
-        : row.byproductCovered
-          ? []
-          : [row.nodeId];
-    },
-    [catalysts, listKind, nodeById],
-  );
-  const rowState = useCallback(
-    (row: ResourceOutlineRow) => {
-      const nodeIds = nodeIdsFor(row);
-      const ticked = nodeIds.filter(nodeId => completed.has(nodeId)).length;
-      return {
-        done: nodeIds.length > 0 && ticked === nodeIds.length,
-        partial: ticked > 0 && ticked < nodeIds.length,
-      };
-    },
-    [completed, nodeIdsFor],
-  );
+  /** A row with no recipe yet: ask the tree to choose one, which is what the picker is for. */
   const openRow = useCallback(
     (nodeId: string) => {
-      const node = nodeById(nodeId);
-      if (!node) return;
       setPendingKey(nodeId);
-      snapshotRef.current?.onToggleNode(node);
+      toggleRow(nodeId);
     },
-    [nodeById],
+    [toggleRow],
   );
-  // The tick that is in storage, so a write never depends on a state updater being called exactly
-  // once: React may invoke one speculatively or twice, and a save is not something to repeat or
-  // guess at.
-  const completedRef = useRef(completed);
-  completedRef.current = completed;
   const [menuRow, setMenuRow] = useState<{row: ResourceOutlineRow; anchor: NodeContextAnchor} | null>(
     null,
   );
   const openRowMenu = useCallback((row: ResourceOutlineRow, anchor: NodeContextAnchor) => {
     setMenuRow({row, anchor});
   }, []);
+  /**
+   * A row's tick covers everything under it, in a single write rather than a hundred. It is scoped
+   * to the list on screen: ticking a section in Items must not strike off the tools inside it,
+   * which are a different list with its own progress.
+   */
+  const tickRow = useCallback(
+    (row: ResourceOutlineRow, done: boolean) => {
+      const node = nodeById(row.nodeId);
+      if (!snapshot || !node) return;
+      const identities = gatherableNodeIdsUnder(node, {
+        byproductCoverageByNode: snapshot.totals.byproductCoverageByNode,
+        kind: listKind,
+        catalysts,
+      }).flatMap(nodeId => {
+        const gathered = nodeById(nodeId);
+        return gathered ? [tickIdentity(gathered, snapshot)] : [];
+      });
+      completeResources(identities, !done);
+    },
+    [catalysts, completeResources, listKind, nodeById, snapshot],
+  );
+
+  const window = useWindowDimensions();
+  const interfaceScale = useContext(InterfaceScaleContext);
+  const indentStep = useMemo(
+    () => outlineIndentStep(rows, window.width / interfaceScale),
+    [interfaceScale, rows, window.width],
+  );
+  const renderRow = useCallback(
+    ({item: row}: {item: ResourceOutlineRow}) => {
+      const {gathered, total} = rowProgress.get(row.nodeId) ?? NOTHING_GATHERED;
+      return (
+        <OutlineRow
+          tool={catalysts.has(row.nodeId)}
+          counts={!catalysts.has(row.nodeId)}
+          row={row}
+          name={displayIngredientName(
+            data.itemsByKey.get(row.key)?.n ?? row.key,
+            row.tag,
+            data.descriptor.minecraftVersion,
+          )}
+          indent={row.depth * indentStep}
+          iconSize={iconSize}
+          // Derived, never stored: unticking one child has to unsettle the section above it.
+          done={total > 0 && gathered === total}
+          partial={gathered > 0 && gathered < total}
+          pending={pendingLookupKey === row.nodeId}
+          onToggle={toggleRow}
+          onOpen={openRow}
+          onTick={tickRow}
+          onMenu={openRowMenu}
+        />
+      );
+    },
+    [
+      catalysts,
+      data.descriptor.minecraftVersion,
+      data.itemsByKey,
+      iconSize,
+      indentStep,
+      openRow,
+      openRowMenu,
+      pendingLookupKey,
+      rowProgress,
+      tickRow,
+      toggleRow,
+    ],
+  );
+
   const menuNode = menuRow ? nodeById(menuRow.row.nodeId) : null;
   // Inside a modal the layer fills the window, so the pointer's own coordinates place the card the
   // same way the canvas does. On a phone the modal carries the interface scale itself, so the
@@ -235,22 +266,7 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
         Platform.OS === 'web' ? interfaceScale : 1,
       )
     : null;
-  const tickRow = useCallback(
-    (row: ResourceOutlineRow, done: boolean) => {
-      if (!rootKey) return;
-      const identities = nodeIdsFor(row).map(id => completionKeys.get(id)).filter((key): key is string => key !== undefined);
-      const next = withResourcesCompleted(storedCompleted, identities, !done);
-      setStoredCompleted(next);
-      persistCompletedResources(data.descriptor, rootKey, next);
-    },
-    [completionKeys, data.descriptor, nodeIdsFor, rootKey, storedCompleted],
-  );
-
-  const everything = useMemo(
-    () => [...gatherableIn('consumed'), ...catalystNodeIds],
-    [catalystNodeIds, gatherableIn],
-  );
-  if (!snapshot || everything.length === 0) {
+  if (!snapshot || materialTotal.total + toolTotal.total === 0) {
     return (
       <View style={styles.empty}>
         <Text style={styles.emptyTitle}>No resources yet</Text>
@@ -272,6 +288,7 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
 
   const rootItem = data.itemsByKey.get(snapshot.rootKey);
   const rootName = rootItem?.n ?? snapshot.rootKey;
+  const percentage = gatheredPercentage(materialTotal);
 
   return (
     <View style={styles.screen}>
@@ -318,8 +335,8 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
             */}
           <Text style={styles.headerDetail}>
             {listKind === 'catalyst'
-              ? `${catalystNodeIds.length} needed by this build`
-              : `${countable.size} of ${gatherable.length} gathered`}
+              ? `${toolTotal.total.toLocaleString('en-US')} needed by this build`
+              : `${materialTotal.gathered.toLocaleString('en-US')} of ${materialTotal.total.toLocaleString('en-US')} gathered`}
           </Text>
         </View>
         {listKind === 'consumed' && (
@@ -343,16 +360,15 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
             ['catalyst', 'Catalysts & tools'],
           ] as const
         ).map(([kind, label]) => {
-          const nodeIds = kind === 'catalyst' ? catalystNodeIds : gatherableIn('consumed');
-          const ticked = nodeIds.filter(nodeId => completed.has(nodeId)).length;
+          const {gathered, total} = kind === 'catalyst' ? toolTotal : materialTotal;
           const selected = listKind === kind;
           // Materials are counted off as they are gathered; tools are counted, full stop.
           const count =
-            nodeIds.length === 0
+            total === 0
               ? 'none'
               : kind === 'catalyst'
-                ? String(nodeIds.length)
-                : `${ticked}/${nodeIds.length}`;
+                ? String(total)
+                : `${gathered}/${total}`;
           return (
             <TouchableOpacity
               key={kind}
@@ -372,8 +388,15 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
           );
         })}
       </View>
-      <ScrollView contentContainerStyle={styles.list}>
-        {rows.length === 0 ? (
+      <FlatList
+        data={rows}
+        keyExtractor={outlineRowKey}
+        renderItem={renderRow}
+        contentContainerStyle={styles.list}
+        initialNumToRender={16}
+        maxToRenderPerBatch={24}
+        windowSize={5}
+        ListEmptyComponent={
           // Nothing to say on the tools list: it is empty until the user puts something there, and
           // an explanation of that is not news worth a paragraph every time.
           listKind === 'catalyst' ? null : (
@@ -383,30 +406,8 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
                 : 'Nothing is expanded yet. Choose a recipe for the item above to see what it needs.'}
             </Text>
           )
-        ) : (
-          rows.map(row => (
-            <OutlineRow
-              key={row.nodeId}
-              tool={catalysts.has(row.nodeId)}
-              counts={!catalysts.has(row.nodeId)}
-              row={row}
-              name={displayIngredientName(
-                data.itemsByKey.get(row.key)?.n ?? row.key,
-                row.tag,
-                data.descriptor.minecraftVersion,
-              )}
-              iconSize={iconSize}
-              done={rowState(row).done}
-              partial={rowState(row).partial}
-              pending={pendingLookupKey === row.nodeId}
-              onToggle={toggleRow}
-              onOpen={openRow}
-              onTick={tickRow}
-              onMenu={openRowMenu}
-            />
-          ))
-        )}
-      </ScrollView>
+        }
+      />
       {menuNode && menuPlacement && (
         // The tree's own menu, not a second one: same card, same gestures, same actions where they
         // mean the same thing. The canvas-only entries are simply not passed.
@@ -444,31 +445,10 @@ export function ResourcesScreen({contentZoom = 1}: {contentZoom?: number}) {
   );
 }
 
-/**
- * Memoized per resource: editing the tree republishes the totals, and without this every row in a
- * list hundreds long re-rendered for a change that touched one of them -- which is what made the
- * icons and positions visibly settle after adding a recipe.
- */
-/**
- * One line of the outline. A section carries a disclosure and folds the tree when tapped; a
- * resource carries a tick, because it is the thing someone actually has to go and get.
- */
-const OutlineRow = React.memo(function OutlineRow({
-  row,
-  name,
-  iconSize,
-  done,
-  partial,
-  pending,
-  tool,
-  counts,
-  onToggle,
-  onOpen,
-  onTick,
-  onMenu,
-}: {
+interface OutlineRowProps {
   row: ResourceOutlineRow;
   name: string;
+  indent: number;
   iconSize: number;
   done: boolean;
   /** Part of this branch is gathered: the tick shows a dash rather than a mark or nothing. */
@@ -482,11 +462,41 @@ const OutlineRow = React.memo(function OutlineRow({
   onOpen: (nodeId: string) => void;
   onTick: (row: ResourceOutlineRow, done: boolean) => void;
   onMenu: (row: ResourceOutlineRow, anchor: NodeContextAnchor) => void;
-}) {
+}
+
+function sameRowProps(left: OutlineRowProps, right: OutlineRowProps): boolean {
+  return (Object.keys(left) as (keyof OutlineRowProps)[]).every(
+    prop => left[prop] === right[prop] || (prop === 'row' && sameOutlineRow(left.row, right.row)),
+  );
+}
+
+/**
+ * One line of the outline. A section carries a disclosure and folds the tree when tapped; a
+ * resource carries a tick, because it is the thing someone actually has to go and get.
+ *
+ * Memoized per resource: editing the tree republishes the totals, and without this every row on
+ * screen re-rendered for a change that touched one of them -- which is what made the icons and
+ * positions visibly settle after adding a recipe.
+ */
+const OutlineRow = React.memo(function OutlineRow({
+  row,
+  name,
+  indent,
+  iconSize,
+  done,
+  partial,
+  pending,
+  tool,
+  counts,
+  onToggle,
+  onOpen,
+  onTick,
+  onMenu,
+}: OutlineRowProps) {
   const data = useData();
   const item = data.itemsByKey.get(row.key);
   const section = row.expanded || row.collapsed;
-  const amount = formatIngredientQuantity(row.key, row.amount);
+  const amount = formatFullQuantity(row.key, row.amount);
   const longPressedRef = useRef(false);
   const contextMenuProps =
     Platform.OS === 'web'
@@ -509,7 +519,7 @@ const OutlineRow = React.memo(function OutlineRow({
         tool && styles.toolRow,
         done && styles.rowDone,
         // Indented by depth, which is what makes this read as the tree it came from.
-        {marginLeft: row.depth * 18},
+        {marginLeft: indent},
       ]}>
       <Pressable
         {...signalTarget(section ? 'resources.toggle-section' : 'resources.open-in-tree')}
@@ -582,37 +592,37 @@ const OutlineRow = React.memo(function OutlineRow({
               <Text style={styles.byproductNote}>
                 {row.byproductCovered
                   ? 'from byproducts'
-                  : `${formatIngredientQuantity(row.key, row.byproductCredited)} from byproducts`}
+                  : `${formatFullQuantity(row.key, row.byproductCredited)} from byproducts`}
               </Text>
             )}
           </View>
         )}
       </Pressable>
       {counts && (
-      <TouchableOpacity
-        {...signalTarget(section ? 'resources.toggle-branch' : 'resources.toggle-gathered')}
-        accessibilityRole="checkbox"
-        accessibilityState={{checked: partial && !done ? 'mixed' : done}}
-        accessibilityLabel={
-          section
-            ? `Mark everything under ${name} as gathered`
-            : `Mark ${name} as gathered`
-        }
-        style={[styles.tick, (done || partial) && styles.tickDone]}
-        onPress={() => onTick(row, done)}>
-        <Text
-          style={[
-            styles.tickMark,
-            (done || partial) && styles.tickMarkDone,
-            partial && styles.tickMarkPartial,
-          ]}>
-          {done ? '✓' : partial ? '–' : ''}
-        </Text>
-      </TouchableOpacity>
+        <TouchableOpacity
+          {...signalTarget(section ? 'resources.toggle-branch' : 'resources.toggle-gathered')}
+          accessibilityRole="checkbox"
+          accessibilityState={{checked: partial && !done ? 'mixed' : done}}
+          accessibilityLabel={
+            section
+              ? `Mark everything under ${name} as gathered`
+              : `Mark ${name} as gathered`
+          }
+          style={[styles.tick, (done || partial) && styles.tickDone]}
+          onPress={() => onTick(row, done)}>
+          <Text
+            style={[
+              styles.tickMark,
+              (done || partial) && styles.tickMarkDone,
+              partial && styles.tickMarkPartial,
+            ]}>
+            {done ? '✓' : partial ? '–' : ''}
+          </Text>
+        </TouchableOpacity>
       )}
     </View>
   );
-});
+}, sameRowProps);
 
 const styles = StyleSheet.create({
   // Opaque on purpose: inactive workspace panes are absolutely positioned and merely faded out
@@ -643,7 +653,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.panelAlt,
   },
   exportCsvText: {color: theme.accent, fontSize: 12, fontWeight: '700'},
-  byproductsOn: {borderColor: theme.accent, backgroundColor: '#173724'},
+  byproductsOn: {borderColor: theme.accent, backgroundColor: theme.accentPanel},
   byproductsText: {color: theme.textDim, fontSize: 12, fontWeight: '700'},
   byproductsTextOn: {color: theme.accent},
   header: {flexDirection: 'row', alignItems: 'center', gap: 10},
@@ -665,7 +675,7 @@ const styles = StyleSheet.create({
   toolRow: {
     borderColor: theme.transfer,
     borderStyle: 'dashed',
-    backgroundColor: '#15302f',
+    backgroundColor: theme.transferPanel,
   },
   rowNameBlock: {flex: 1, minWidth: 0},
   toolSub: {color: theme.transfer, fontSize: 10, marginTop: 1},
@@ -693,8 +703,10 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderColor: theme.borderLight,
   },
-  list: {paddingBottom: 24, gap: 8},
+  list: {paddingBottom: 24},
   row: {
+    // On the row rather than a gap between them: the list measures each row to know what is on screen.
+    marginBottom: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -750,7 +762,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 19,
   },
-  tickMarkDone: {borderColor: theme.accent, backgroundColor: '#173724'},
+  tickMarkDone: {borderColor: theme.accent, backgroundColor: theme.accentPanel},
   /** Part gathered: a dash, so "some of this branch" cannot be mistaken for "all of it". */
   tickMarkPartial: {color: theme.textDim, backgroundColor: 'transparent'},
   empty: {
