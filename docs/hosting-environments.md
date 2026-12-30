@@ -80,6 +80,8 @@ their own. Use the ordinary `npm run build` when testing the local database itse
   tables for Drizzle. The Worker also creates them on first use (`worker/accountSyncSchema.ts`), as it
   does for the account tables, so a deployment does not depend on applying the migration first.
 - The same migration and lazy schema add `account_records` (recipe choices and synced settings).
+- Migration `0013_sync_worlds` adds the sync-code worlds, the accounts that carry them and the code-attempt log
+  used for rate limiting; the Worker creates these lazily as well. `/api/sync/worlds*` works without an account.
 - Routes: `/api/sync/trees`, `/api/sync/trees/<id>`, `/api/sync/records`, `/api/sync/link/*`, `/api/sync/devices` and the
   `/link` redirect. `/api/sync/*` and `/link` are in the `run_worker_first` list in `vite.config.ts`.
   They are answered by the environment's own Worker and D1; the beta data proxy must not forward

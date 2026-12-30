@@ -143,3 +143,28 @@ The first load logged one 404 that did not recur. The in-app test browser could 
 `/local-pack-sw.js` ("An unknown error occurred when fetching the script"); it failed the same way on
 production before this release with a byte-identical script that returns 200, so it was not treated as
 a regression. Signed-in use was not exercised on beta.
+
+## 2026-12-29 — Sync codes without an account, and the resource map
+
+- Application commit: `3d0ed4a`
+- Cloudflare Worker version: `419d1894-6068-435d-9e70-a7cb880545a1` (first deployed from `943250a` as
+  `be94e018-8f01-4d3c-b2e8-1bd141762a1c`; `3d0ed4a` keeps a code for 30 days after its last device leaves)
+- Rollback version: `60d0d297-e5f6-4be0-b35b-0b651c07f9bc`
+- URL: `https://minecraft-recipe-tree-beta.gtjoe51.workers.dev`
+
+Before deployment the site suites (1,723 tests, 0 failures), TypeScript, and the 1.12.2, 1.20.1 and
+1.21.1 mod test builds passed.
+
+A fresh signed-out browser hydrated, joined a world by typing its code, sent a tree to the game side and
+received one back in about 5 seconds each way, and kept the code after a reload. Every asset referenced
+by the page returned 200, and `/api/datasets` returned
+`X-MRT-Beta-Data-Origin: https://minecraftrecipetree.craftsmannsoftware.com`. An unknown code was refused
+with an explanation.
+
+A real 1.21.1 game pointed at beta made an every-world code, disconnected, joined again by typing the same
+code, made a this-world code and returned to the every-world code. A throwaway simulator build pointed at
+beta synced both ways without an account; the released app and mods use production, which has no sync codes
+yet.
+
+Not exercised: a completed Google or Apple sign-in, an account carrying codes to a second browser, and the
+Resources tab. Production was not changed.
