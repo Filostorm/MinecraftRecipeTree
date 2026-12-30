@@ -3,7 +3,7 @@ import test from 'node:test';
 import {ASPECT_SOURCE_CATEGORY, applyAspectSources, withAspectSource} from '../data/aspectSources.ts';
 import {serializeGraphSession} from './graphSession.ts';
 import {makeRoot} from './model.ts';
-import {portableRecipeKey} from './portableTree.ts';
+import {exportPortableTree, portableRecipe, portableRecipeKey} from './portableTree.ts';
 import {attachRecipe, matchRootToRecipe} from './recipeExpansion.ts';
 import {prepareTree} from './treeOpening.ts';
 import {calculateTreeTotals} from './treeTotals.ts';
@@ -120,4 +120,71 @@ test('a tree that starts with an aspect counts one item, whichever it is', () =>
   assert.equal(root.amount, 40);
   matchRootToRecipe(root, withAspectSource(recipes['1:0'], item('dust')));
   assert.equal(root.amount, 3);
+});
+
+const descriptor = {slug: 'test', displayName: 'Test', minecraftVersion: '1.12.2', packVersion: '1', publicationId: 'p'};
+const exported = session =>
+  exportPortableTree(session, descriptor, {categories, getRecipes: async wanted => wanted.map(ref => recipes[ref.join(':')])});
+
+test('a saved tree names an aspect the way the game names the item in use', async () => {
+  for (const [selections, name] of [
+    [undefined, 'moon'],
+    [{[item('moon')]: item('pearl')}, 'pearl'],
+    [{[item('pearl')]: item('pearl')}, 'pearl'],
+  ]) {
+    const {root} = await open(
+      saved(step([], item('wand')), step([0], LUNA, {}, selections ? {ingredientSelections: selections} : {}), step([0, 0], item(name))),
+    );
+    const tree = await exported(serializeGraphSession(root, 'inputs'));
+    const listed = page.in.find(([[key]]) => key === item(name));
+    assert.deepEqual(tree.selections[1].source, {
+      kind: 'recipe',
+      ref: [1, 0],
+      recipeKey: await portableRecipeKey(ASPECT_SOURCE_CATEGORY, {in: [listed], out: page.out}),
+    });
+
+    const again = await open(tree, 'shared');
+    assert.deepEqual(again.built.lostBranches, []);
+    assert.deepEqual(calculateTreeTotals(again.root).inputs, calculateTreeTotals(root).inputs);
+    assert.equal(again.aspect.source.inputs[0].key, item(name));
+    const {createdAt: _first, ...first} = tree;
+    const {createdAt: _second, ...second} = await exported(serializeGraphSession(again.root, 'inputs'));
+    assert.deepEqual(second, first, 'opening and saving it again changes nothing');
+  }
+});
+
+test('a tree can be saved when its recipes have no id', async () => {
+  const nameless = {in: [[[item('rock'), 9], [item('shell'), 9]]], out: [[[item('moon'), 1]]]};
+  const source = {kind: 'recipe', ref: [0, 1], ingredientSelections: {[item('rock')]: item('shell')}};
+  const session = {...saved(), rootKey: item('moon'), selections: [{path: [], itemKey: item('moon'), source}]};
+  const write = recipe => exportPortableTree(session, descriptor, {categories, getRecipes: async () => [recipe]});
+  assert.deepEqual((await write(nameless)).selections[0].source, {
+    ...source,
+    recipeKey: await portableRecipeKey('crafting', nameless),
+  });
+  await assert.rejects(write({in: nameless.in, out: []}), /no stable JEI identity/u);
+});
+
+test('a favorite aspect source is named like in a tree, and other choices are kept', async () => {
+  const choice = {[item('moon')]: item('dust')};
+  assert.deepEqual(await portableRecipe(ASPECT_SOURCE_CATEGORY, recipes['1:0'], choice), {
+    recipeKey: await portableRecipeKey(ASPECT_SOURCE_CATEGORY, {in: [page.in[2]], out: page.out}),
+  });
+  assert.deepEqual(await portableRecipe('crafting', recipes['0:0'], choice), {
+    recipeKey: 'crafting|test:wand',
+    ingredientSelections: choice,
+  });
+});
+
+test('writes the very name the mod expects', async () => {
+  // ThaumicAspectSourceRecipeTest checks the same name against the mod's own code.
+  const metallum = {
+    in: [[['item|example:first', 500]], [['item|example:second', 142]]],
+    out: [[['aspect|metallum', 1]]],
+  };
+  const recipe = applyAspectSources(metallum, categories[1]);
+  const choice = {'item|example:first': 'item|example:second'};
+  assert.deepEqual(await portableRecipe(ASPECT_SOURCE_CATEGORY, recipe, choice), {
+    recipeKey: `${ASPECT_SOURCE_CATEGORY}|semantic-v1:6529756e3e0f558d9da0606948529412845ef7ed5b2f1f74d1a2e8a64ba51927`,
+  });
 });

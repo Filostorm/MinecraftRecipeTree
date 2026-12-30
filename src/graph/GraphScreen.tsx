@@ -111,7 +111,7 @@ import {
   persistGraphSession,
   serializeGraphSession,
 } from './graphSession';
-import {buildPortableTree, type PortableRecipeTree} from './portableTree';
+import {exportPortableTree, type PortableRecipeTree} from './portableTree';
 import {pickPortableTreeFile, sharePortableTree} from './portableTreeTransfer';
 import {TreeShareModal} from './TreeShareModal';
 import {catalystOverride} from './resourceIdentity';
@@ -2205,21 +2205,10 @@ export function GraphScreen({
 
   const portableTreeJson = useCallback(async () => {
     const session = serializeGraphSession(root, graphDirection);
-    const refs = new Map(
-      session.selections.flatMap(({source}) =>
-        source.kind === 'recipe' ? [[recipeRefKey(source.ref), source.ref] as const] : [],
-      ),
-    );
-    const recipes = await data.getRecipes([...refs.values()]);
-    const recipeKeys = new Map<string, string>();
-    [...refs].forEach(([key, [categoryIndex]], index) => {
-      const category = data.categories[categoryIndex];
-      const recipe = recipes[index];
-      if (category && recipe?.id) recipeKeys.set(key, `${category.id}|${recipe.id}`);
-    });
+    const tree = await exportPortableTree(session, data.descriptor, data);
     // Not indented: a tree path is a list of numbers, and giving each its own line doubled the size
     // of the file, enough to push a large tree past the limit for opening it again.
-    return JSON.stringify(buildPortableTree(session, data.descriptor, recipeKeys));
+    return JSON.stringify(tree);
   }, [data, graphDirection, root]);
 
   // Account sync. Declared after `portableTreeJson` because that serializer is what gets synced.

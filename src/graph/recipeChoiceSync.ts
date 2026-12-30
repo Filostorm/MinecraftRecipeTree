@@ -4,7 +4,7 @@ import type {Category, Recipe, RecipeIndex, RecipeRef} from '../types';
 import type {ChoiceValue, PackIdentity} from '../sync/recordSyncEngine';
 import {useTreeSync} from '../sync/TreeSyncContext';
 import {
-  portableRecipeKey,
+  portableRecipe,
   portableRecipeNameFitsCategory,
   portableRecipeNames,
   selectionsInRecipeName,
@@ -44,15 +44,12 @@ export async function stableChoiceValue(
   const category = data.categories[source.ref[0]];
   const [recipe] = await data.getRecipes([source.ref]);
   if (!category || !recipe) return null;
-  const recipeKey = await portableRecipeKey(category.id, recipe);
-  if (!recipeKey) return null;
+  const portable = await portableRecipe(category.id, recipe, source.ingredientSelections);
+  if (!portable) return null;
   return {
     kind: 'recipe',
-    recipeKey,
+    ...portable,
     ...(source.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
-    ...(source.ingredientSelections && Object.keys(source.ingredientSelections).length > 0
-      ? {ingredientSelections: {...source.ingredientSelections}}
-      : {}),
   };
 }
 

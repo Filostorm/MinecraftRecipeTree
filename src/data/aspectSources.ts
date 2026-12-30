@@ -65,6 +65,17 @@ export function aspectSourceSelection(
   return chosen && {[chosen[0]]: chosen[1]};
 }
 
+/** The item an aspect is taken from, with the number on it, when these choices are made. */
+export function aspectSourceInUse(
+  page: AspectPage,
+  recipe: Recipe,
+  selections: Readonly<Record<string, string>> | undefined,
+): SlotEntry {
+  const [chosen] = Object.values(aspectSourceSelection(recipe, selections) ?? {});
+  const key = chosen ?? recipe.in![0][0][0];
+  return [key, page.yields[key]];
+}
+
 /** Starts from the item someone came from, instead of the one the page suggests. */
 export function usedAspectSource(
   category: Pick<Category, 'id'> | undefined,

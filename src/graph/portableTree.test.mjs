@@ -77,7 +77,7 @@ test('round-trips a portable recipe tree with stable JEI recipe identities', () 
   const share = buildPortableTree(
     session,
     descriptor,
-    new Map([['3:7', 'minecraft:crafting|minecraft:stone']]),
+    new Map([[session.selections[0].source, {recipeKey: 'minecraft:crafting|minecraft:stone'}]]),
     '2026-08-01T00:00:00.000Z',
   );
   const parsed = parsePortableTree(JSON.stringify(share));
