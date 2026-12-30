@@ -1,14 +1,12 @@
 import type {BubbleField, BubbleRoom} from './bubbleField';
 import type {BubbleMap} from './bubbleMap';
-import type {ItemTreeNode} from './model';
 import type {NodeActionPointer} from './nodeActions';
-import type {TreeMap} from './treeMap';
 import type {IndexedItem} from './treeMapIndex';
 
 /** How the map shows one item. */
 export interface ItemLook {
   name: string;
-  /** How many of it, or how far along it is. */
+  /** How many of it. */
   value: string;
   fill: string;
   ink: string;
@@ -30,26 +28,6 @@ export interface MapNote {
   value: string;
   name: string;
   details: string[];
-}
-
-export interface TreeMapCanvasProps {
-  map: TreeMap;
-  /** Describes the map to someone who cannot see it. */
-  label: string;
-  lookOf(node: ItemTreeNode): ItemLook;
-  noteOf(node: ItemTreeNode): MapNote;
-  /** Every place in the tree that wants the same item. */
-  placesOf(node: ItemTreeNode): readonly ItemTreeNode[];
-  /** The place that was picked, whose item is brought out wherever it is on the map. */
-  chosen: ItemTreeNode | null;
-  onChoose(node: ItemTreeNode | null): void;
-  /** Goes for a closer look at a place, step by step into one item, or back out of it. */
-  onLookCloser(node: ItemTreeNode): void;
-  onEnter(node: ItemTreeNode): void;
-  onLeave(): void;
-  onMenu(node: ItemTreeNode, pointer?: NodeActionPointer): void;
-  /** The map is being moved, which whatever it lies in should not take for a swipe. */
-  onGrab?(isGrabbed: boolean): void;
 }
 
 export interface BubbleCanvasProps {

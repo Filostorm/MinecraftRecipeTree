@@ -6,13 +6,12 @@ import {ItemIcon} from '../components/ItemIcon';
 import {formatFullQuantity} from '../data/ingredientQuantities';
 import {theme} from '../theme';
 import {GraphControlButton} from './GraphControlButton';
-import type {ItemTreeNode, SourceTreeNode} from './model';
+import type {SourceTreeNode} from './model';
 import {SourcePreview} from './SourcePreview';
 import {countPlaces, isDone, type MapItems} from './treeMapItems';
 import {
   goesInto,
   madeFrom,
-  pathToNode,
   sourcesOf,
   type IndexedItem,
   type ItemRelation,
@@ -34,7 +33,7 @@ function IconButton({
   label,
   onPress,
 }: {
-  icon: 'close' | 'previous' | 'next';
+  icon: 'close';
   label: string;
   onPress: () => void;
 }) {
@@ -148,13 +147,6 @@ function Recipes({sources, name}: {sources: readonly SourceTreeNode[]; name: str
   );
 }
 
-/** "In Reactor › … › Casing › Plate": where a place is, without spelling out a trunk of twenty. */
-function pathText(path: readonly ItemTreeNode[], nameOf: MapItems['nameOf']): string {
-  const names = path.slice(0, -1).map(nameOf);
-  const shown = names.length > 4 ? [names[0], '…', ...names.slice(-2)] : names;
-  return shown.join(' › ');
-}
-
 /** What can be done about the recipe of an item. Whatever is left out is not on offer. */
 export interface RecipeActions {
   /** Says that the pack has nothing to make it with. */
@@ -166,55 +158,35 @@ export interface RecipeActions {
 
 /** One item of the map: how many it takes, where, what it is made from and what it goes into. */
 export function TreeMapItemCard({
-  node,
+  item,
   items,
   recipe,
-  asWhole,
   compact,
   canGather,
   onChooseItem,
-  onStep,
-  onEnter,
   onShowInTree,
   onOpenItem,
   onClose,
 }: {
-  node: ItemTreeNode;
+  item: IndexedItem;
   items: MapItems;
   recipe: RecipeActions;
-  /** About the item wherever it is wanted, rather than about one of the places. */
-  asWhole: boolean;
   /** Lies over the map on a phone, so it keeps to a few rows. */
   compact: boolean;
   canGather: boolean;
   onChooseItem: (item: IndexedItem) => void;
-  /** Goes to the next or the previous place that asks for the same item. */
-  onStep: (by: 1 | -1) => void;
-  /** Left out where the map already shows all there is of it. */
-  onEnter?: () => void;
   onShowInTree: () => void;
   onOpenItem: () => void;
   onClose: () => void;
 }) {
-  const {index, nameOf, modOf, amountAt, lookOf, itemLook, isSupplied, progressOf, setGathered} =
-    items;
-  const item = index.itemOf(node);
+  const {index, nameOf, modOf, itemLook, isSupplied, progressOf, setGathered} = items;
   const {places} = item;
-  const repeated = places.length > 1;
-  const name = nameOf(node);
-  const here = formatFullQuantity(node.key, amountAt(node));
-  const inAll = formatFullQuantity(item.key, item.amount);
-  const doneEverywhere = places.every(place => isDone(progressOf(place)));
-  const doneHere = asWhole ? doneEverywhere : isDone(progressOf(node));
-  const gathers = asWhole ? places : [node];
-  const canTick = canGather && gathers.some(place => progressOf(place).total > 0);
-  const figureLabel = isSupplied(node)
+  const name = nameOf(item);
+  const done = places.every(place => isDone(progressOf(place)));
+  const canTick = canGather && places.some(place => progressOf(place).total > 0);
+  const figureLabel = places.every(isSupplied)
     ? 'left to get: byproducts bring in the rest'
-    : asWhole
-      ? `needed${repeated ? ` in ${places.length} places` : ''}${recipe.isRaw ? ' · has no recipe' : ''}`
-      : repeated
-        ? `here · ${inAll} in all`
-        : 'needed';
+    : `needed${places.length > 1 ? ` in ${places.length} places` : ''}${recipe.isRaw ? ' · has no recipe' : ''}`;
 
   const actions = (
     <>
@@ -241,9 +213,6 @@ export function TreeMapItemCard({
           onPress={recipe.onRemove}
         />
       )}
-      {onEnter && (
-        <GraphControlButton label="Zoom in" metricsId="graph.map.enter" onPress={onEnter} />
-      )}
       <GraphControlButton
         label="Show in tree"
         metricsId="graph.map.show-in-tree"
@@ -251,19 +220,11 @@ export function TreeMapItemCard({
       />
       {canTick && (
         <GraphControlButton
-          label={doneHere ? '✓ Gathered' : repeated && !asWhole ? 'Got it here' : 'Got it'}
-          accessibilityLabel={doneHere ? 'Mark as not gathered' : 'Mark as gathered'}
+          label={done ? '✓ Got it' : 'Got it'}
+          accessibilityLabel={done ? 'Mark as not gathered' : 'Mark as gathered'}
           metricsId="graph.map.gather"
-          active={doneHere}
-          onPress={() => setGathered(gathers, !doneHere)}
-        />
-      )}
-      {canTick && !asWhole && repeated && !doneEverywhere && (
-        <GraphControlButton
-          label={`Got all ${places.length}`}
-          accessibilityLabel={`Mark as gathered in all ${places.length} places`}
-          metricsId="graph.map.gather-all"
-          onPress={() => setGathered(places, true)}
+          active={done}
+          onPress={() => setGathered(places, !done)}
         />
       )}
       <GraphControlButton
@@ -276,25 +237,13 @@ export function TreeMapItemCard({
 
   const figures = (
     <View style={styles.figures}>
-      <Text style={compact ? styles.smallFigure : styles.figure}>{asWhole ? inAll : here}</Text>
+      <Text style={compact ? styles.smallFigure : styles.figure}>
+        {formatFullQuantity(item.key, item.amount)}
+      </Text>
       <Text style={styles.figureLabel} numberOfLines={compact ? 1 : undefined}>
         {figureLabel}
       </Text>
     </View>
-  );
-  const steps = repeated && !asWhole && (
-    <View style={styles.steps}>
-      <Text style={styles.dim}>
-        Place {places.indexOf(node) + 1} of {places.length}
-      </Text>
-      <IconButton icon="previous" label="Previous place" onPress={() => onStep(-1)} />
-      <IconButton icon="next" label="Next place" onPress={() => onStep(1)} />
-    </View>
-  );
-  const path = !asWhole && (
-    <Text style={[styles.dim, compact && styles.compactPath]} numberOfLines={compact ? 1 : 3}>
-      {pathText(pathToNode(index, node), nameOf)}
-    </Text>
   );
   const relations = (
     <>
@@ -320,7 +269,7 @@ export function TreeMapItemCard({
   return (
     <View style={compact ? styles.compactCard : styles.card} accessibilityLabel={name}>
       <View style={styles.head}>
-        <ItemTile itemKey={node.key} fill={(asWhole ? itemLook(item) : lookOf(node)).fill} />
+        <ItemTile itemKey={item.key} fill={itemLook(item).fill} />
         <View style={styles.headCopy}>
           <Text style={styles.name} numberOfLines={compact ? 1 : 2}>
             {name}
@@ -329,33 +278,18 @@ export function TreeMapItemCard({
             figures
           ) : (
             <Text style={styles.dim} numberOfLines={1}>
-              {modOf(node) ?? 'Unknown mod'}
+              {modOf(item) ?? 'Unknown mod'}
             </Text>
           )}
         </View>
         <IconButton icon="close" label="Close item details" onPress={onClose} />
       </View>
 
-      {compact ? (
-        !asWhole && (
-          <View style={styles.numbers}>
-            {path}
-            {steps}
-          </View>
-        )
-      ) : (
-        <>
-          <View style={styles.numbers}>
-            {figures}
-            {steps}
-          </View>
-          {path}
-        </>
-      )}
+      {!compact && figures}
 
       <Recipes
         key={`recipes-${item.id}`}
-        sources={sourcesOf(item, asWhole ? undefined : node)}
+        sources={sourcesOf(item)}
         name={name}
       />
       <Row scrolls={compact}>{actions}</Row>
@@ -400,20 +334,10 @@ const styles = StyleSheet.create({
   headCopy: {flex: 1, minWidth: 0},
   name: {color: theme.text, fontSize: 15, fontWeight: '700'},
   dim: {color: theme.textDim, fontSize: 11, lineHeight: 16},
-  numbers: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    columnGap: 10,
-    rowGap: 4,
-  },
   figures: {flexShrink: 1, flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 6},
   figure: {color: theme.text, fontSize: 20, fontWeight: '700'},
   smallFigure: {color: theme.text, fontSize: 14, fontWeight: '700'},
-  compactPath: {flexShrink: 1},
   figureLabel: {flexShrink: 1, color: theme.textDim, fontSize: 12},
-  steps: {flexDirection: 'row', alignItems: 'center', gap: 2},
   recipes: {gap: 12, alignItems: 'flex-start'},
   recipe: {gap: 3, alignItems: 'flex-start'},
   relations: {gap: 5},

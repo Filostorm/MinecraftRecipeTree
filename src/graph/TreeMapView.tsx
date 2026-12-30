@@ -1,39 +1,23 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent} from 'react-native';
+import {Platform, Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent} from 'react-native';
+import {ItemIcon} from '../components/ItemIcon';
 import {theme} from '../theme';
 import {UiScaleFrame} from '../ui/nativeUiScale';
 import {BubbleCanvas} from './BubbleCanvas';
 import {BubbleField} from './bubbleField';
 import {bubbleMapOf} from './bubbleMap';
 import {GraphControlButton} from './GraphControlButton';
-import {loadGraphToggle, saveGraphToggle} from './graphPreferences';
 import type {ItemTreeNode} from './model';
 import type {NodeActionPointer} from './nodeActions';
-import {TreeMapCanvas} from './TreeMapCanvas';
-import {MapChoice} from './TreeMapChoice';
-import type {HeatMode} from './treeMapHeat';
 import {pathToNode, type IndexedItem, type TreeIndex} from './treeMapIndex';
 import {TreeMapItemCard, type RecipeActions} from './TreeMapItemCard';
 import {useMapItems, type MapItems, type MappedTree} from './treeMapItems';
 import {TreeMapLegend} from './TreeMapLegend';
 import {TreeMapList} from './TreeMapList';
-import {TreeMapTrail} from './TreeMapTrail';
-import {useBoxMap} from './useBoxMap';
 
 /** From this width on, the items are listed beside the map instead of over it. */
 const ROOM_FOR_PANEL = 720;
 const PANEL_WIDTH = 304;
-
-type MapView = 'bubbles' | 'boxes';
-
-const VIEWS: readonly {value: MapView; label: string}[] = [
-  {value: 'bubbles', label: 'Bubbles'},
-  {value: 'boxes', label: 'Boxes'},
-];
-const MODES: readonly {value: HeatMode; label: string}[] = [
-  {value: 'uses', label: 'Uses'},
-  {value: 'gathered', label: 'Gathered'},
-];
 
 /** Where the bubbles of a tree are, so that they are still there when the map opens again. */
 const fields = new WeakMap<ItemTreeNode, BubbleField>();
@@ -56,7 +40,7 @@ function useSize() {
 
 export interface TreeMapViewProps {
   tree: MappedTree;
-  /** The branch the map begins with, or null for the whole tree. */
+  /** The place whose item the map begins with, or null for none in particular. */
   startAt: string | null;
   /** Nothing covers the map, so the keyboard is for it. */
   isInFront: boolean;
@@ -96,47 +80,32 @@ function TreeMapScreen({
   onGrab,
 }: TreeMapViewProps) {
   const {root, direction} = tree;
-  const [mode, setMode] = useState<HeatMode>('uses');
-  const [view, setView] = useState<MapView>(() => (loadGraphToggle('mapBoxes') ? 'boxes' : 'bubbles'));
   const [showList, setShowList] = useState(false);
   const [screen, onScreenLayout] = useSize();
   const [mapSize, onMapLayout] = useSize();
-  const items = useMapItems(tree, mode);
+  const items = useMapItems(tree);
   const {index, amountAt, nameOf} = items;
-  const boxes = useBoxMap(items, root, startAt, mapSize);
   const bubbles = useMemo(() => bubbleMapOf(index, root), [index, root]);
-  const showsBubbles = view === 'bubbles';
 
   const [choice, setChoice] = useState<Choice | null>(() => {
-    const start = startAt !== null && showsBubbles ? index.nodes.get(startAt) : undefined;
+    const start = startAt !== null ? index.nodes.get(startAt) : undefined;
     return start ? {nodeId: start.id, itemId: index.itemOf(start).id} : null;
   });
   const chosen = placeOf(index, choice);
   const chosenItem = chosen && index.itemOf(chosen);
   const choose = (node: ItemTreeNode | null) =>
     setChoice(node && {nodeId: node.id, itemId: index.itemOf(node).id});
-  const placesOf = useCallback((node: ItemTreeNode) => index.itemOf(node).places, [index]);
   /** On a phone the card lies over the map. */
   const [cardSize, onCardLayout] = useSize();
 
-  const reveal = (node: ItemTreeNode) => {
-    if (!showsBubbles) boxes.makeRoomFor(node);
-    choose(node);
-    setShowList(false);
-  };
-  /** Picks the place that needs the most of an item, out of those on the map if there are any. */
+  /** Picks the place that needs the most of an item, which is the one to show in the tree. */
   const chooseItem = (item: IndexedItem) => {
-    const onMap = showsBubbles ? [] : item.places.filter(place => boxes.places.has(place.id));
-    reveal(
-      (onMap.length > 0 ? onMap : item.places).reduce((most, place) =>
+    choose(
+      item.places.reduce((most, place) =>
         (amountAt(place) ?? 0) > (amountAt(most) ?? 0) ? place : most,
       ),
     );
-  };
-  const stepToPlace = (by: 1 | -1) => {
-    if (!chosen) return;
-    const all = placesOf(chosen);
-    reveal(all[(all.indexOf(chosen) + by + all.length) % all.length]);
+    setShowList(false);
   };
   const tapBubble = (item: IndexedItem | null) => {
     if (!item) {
@@ -147,21 +116,6 @@ function TreeMapScreen({
     const place = items.openPlaceOf(item);
     if (place) onSetRecipe(place, false);
   };
-  const enter = (node: ItemTreeNode) => {
-    boxes.enter(node);
-    // It is the whole map now, so there is nothing left to bring out.
-    if (chosen === node) choose(null);
-  };
-  const lookCloser = (node: ItemTreeNode) => {
-    const closer = boxes.closerTo(node);
-    if (closer) enter(closer);
-  };
-  const changeView = (next: MapView) => {
-    if (next === 'boxes' && chosen) boxes.makeRoomFor(chosen);
-    setView(next);
-    saveGraphToggle('mapBoxes', next === 'boxes');
-  };
-
   useEffect(() => {
     if (Platform.OS !== 'web' || !isInFront) return undefined;
     const goBack = (event: KeyboardEvent) => {
@@ -170,7 +124,6 @@ function TreeMapScreen({
       if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
       else if (showList) setShowList(false);
       else if (chosen) choose(null);
-      else if (!showsBubbles && boxes.trail.length > 1) boxes.leave();
       else onClose();
     };
     document.addEventListener('keydown', goBack, true);
@@ -178,48 +131,22 @@ function TreeMapScreen({
   });
 
   const hasPanel = screen.width >= ROOM_FOR_PANEL;
-  const chosenRect = chosen && boxes.places.get(chosen.id);
-  // Bubbles make way for the card, but the boxes stay where they are.
-  const cardIsOnTop =
-    !showsBubbles && chosenRect && chosenRect.y + chosenRect.h / 2 > mapSize.height / 2;
   const hasFloatingCard = !hasPanel && !showList && chosen !== null;
-  const closer = chosen && !showsBubbles && boxes.closerTo(chosen);
-  const choices = (
-    <>
-      <MapChoice
-        label="What the map is made of"
-        options={VIEWS}
-        value={view}
-        onChange={changeView}
-      />
-      {direction === 'inputs' && (
-        <MapChoice
-          label="What the colours show"
-          options={MODES}
-          value={mode}
-          onChange={setMode}
-        />
-      )}
-    </>
-  );
   const card = chosen && chosenItem && (
     <TreeMapItemCard
-      node={chosen}
+      item={chosenItem}
       items={items}
       recipe={recipeActionsFor(tree, items, chosenItem, onSetRecipe, onRemoveRecipe)}
-      asWhole={showsBubbles}
       compact={!hasPanel}
       canGather={direction === 'inputs'}
       onChooseItem={chooseItem}
-      onStep={stepToPlace}
-      onEnter={closer ? () => enter(closer) : undefined}
       onShowInTree={() => onShowInTree(pathToNode(index, chosen))}
       onOpenItem={() => onOpenItem(chosen.key)}
       onClose={() => choose(null)}
     />
   );
   const list = (
-    <TreeMapList items={items} mode={mode} chosen={chosenItem} onChoose={chooseItem} />
+    <TreeMapList items={items} chosen={chosenItem} onChoose={chooseItem} />
   );
 
   // How much room there is for the map depends on whether the list goes beside it.
@@ -234,16 +161,17 @@ function TreeMapScreen({
           metricsId="graph.map.close"
           onPress={onClose}
         />
-        <TreeMapTrail
-          trail={showsBubbles ? [root] : boxes.trail}
-          runsThrough={showsBubbles ? [] : boxes.map.trunk.slice(1)}
-          nameOf={nameOf}
-          onGoTo={showsBubbles ? reveal : boxes.goTo}
-          onChoose={reveal}
-        />
-        {hasPanel ? (
-          choices
-        ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={nameOf(root)}
+          style={styles.title}
+          onPress={() => chooseItem(index.itemOf(root))}>
+          <ItemIcon itemKey={root.key} size={16} />
+          <Text style={styles.titleText} numberOfLines={1}>
+            {nameOf(root)}
+          </Text>
+        </Pressable>
+        {!hasPanel && (
           <GraphControlButton
             icon={showList ? 'map' : 'items'}
             label={showList ? 'Map' : 'List'}
@@ -253,11 +181,10 @@ function TreeMapScreen({
           />
         )}
       </View>
-      {!hasPanel && <View style={styles.secondBar}>{choices}</View>}
       <View style={styles.body}>
         <View style={styles.main}>
           <View style={styles.map} onLayout={onMapLayout}>
-            {mapSize.width > 0 && showsBubbles && (
+            {mapSize.width > 0 && (
               <BubbleCanvas
                 map={bubbles}
                 field={fieldFor(root)}
@@ -272,36 +199,14 @@ function TreeMapScreen({
                 onGrab={onGrab}
               />
             )}
-            {mapSize.width > 0 && !showsBubbles && (
-              <TreeMapCanvas
-                map={boxes.map}
-                label={`Map of everything that goes into ${nameOf(boxes.focus)}`}
-                lookOf={items.lookOf}
-                noteOf={items.noteOf}
-                placesOf={placesOf}
-                chosen={chosen}
-                onChoose={choose}
-                onLookCloser={lookCloser}
-                onEnter={enter}
-                onLeave={boxes.leave}
-                onMenu={onMenu}
-                onGrab={onGrab}
-              />
-            )}
             {hasFloatingCard && (
               <View
-                style={[styles.floatingCard, cardIsOnTop ? styles.atTop : styles.atBottom]}
-                onLayout={onCardLayout}>
+                style={styles.floatingCard} onLayout={onCardLayout}>
                 {card}
               </View>
             )}
           </View>
-          <TreeMapLegend
-            items={items}
-            mode={mode}
-            direction={direction}
-            bubbles={showsBubbles}
-          />
+          <TreeMapLegend items={items} direction={direction} />
           {!hasPanel && (
             <View style={[styles.listOverMap, !showList && styles.hidden]}>{list}</View>
           )}
@@ -355,19 +260,19 @@ const styles = StyleSheet.create({
   cover: {...StyleSheet.absoluteFill, zIndex: 25, backgroundColor: theme.bg},
   screen: {flex: 1},
   bar: {flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10},
-  secondBar: {
+  title: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: Platform.OS === 'web' ? 36 : 44,
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingBottom: 10,
+    alignItems: 'center',
+    gap: 6,
   },
+  titleText: {flexShrink: 1, color: theme.text, fontSize: 13, fontWeight: '700'},
   body: {flex: 1, minHeight: 0, flexDirection: 'row'},
   main: {flex: 1, minWidth: 0},
   map: {flex: 1, minHeight: 0, marginHorizontal: 10},
-  floatingCard: {position: 'absolute', left: 0, right: 0, zIndex: 2},
-  atTop: {top: 0},
-  atBottom: {bottom: 0},
+  floatingCard: {position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 2},
   listOverMap: {...StyleSheet.absoluteFill, backgroundColor: theme.bg},
   hidden: {display: 'none'},
   panel: {

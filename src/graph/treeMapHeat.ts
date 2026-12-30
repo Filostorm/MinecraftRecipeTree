@@ -1,11 +1,9 @@
 import {isBulkIngredient} from '../data/ingredientQuantities.ts';
 
 /**
- * What the colours of the tree map say: in how many places the tree uses an item, or whether it
- * has been gathered yet. How much of it is needed is what the sizes are for.
+ * The colours of the map say in how many places the tree uses an item. How much of it is needed is
+ * what the sizes are for.
  */
-export type HeatMode = 'uses' | 'gathered';
-
 export interface HeatScale {
   /** The least that counts as each step. */
   steps: readonly number[];
@@ -91,8 +89,7 @@ export interface HeatPalette {
   steps: readonly string[];
   /** The colour to write in on each step. */
   ink: readonly string[];
-  /** Gathered, and supplied by what the tree makes anyway. */
-  done: string;
+  /** Supplied by what the tree makes anyway. */
   supplied: string;
 }
 
@@ -100,7 +97,6 @@ export interface HeatPalette {
 const DARK_HEAT: HeatPalette = {
   steps: ['#34465f', '#584163', '#854150', '#ae4738', '#d76431', '#f2983f', '#ffd76f'],
   ink: ['#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#14100c', '#14100c'],
-  done: '#2f8a50',
   supplied: '#2f6ca8',
 };
 
@@ -108,7 +104,6 @@ const DARK_HEAT: HeatPalette = {
 const LIGHT_HEAT: HeatPalette = {
   steps: ['#cad7e3', '#ecc68c', '#eaa854', '#dd8138', '#c4562d', '#9b3629', '#641d24'],
   ink: ['#1c252b', '#1c252b', '#1c252b', '#ffffff', '#ffffff', '#ffffff', '#ffffff'],
-  done: '#4c9a62',
   supplied: '#6a9bc9',
 };
 

@@ -2,15 +2,13 @@ import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {theme} from '../theme';
 import type {GraphDirection} from './direction';
-import {heatColor, heatStepLabel, type HeatMode} from './treeMapHeat';
+import {heatColor, heatStepLabel} from './treeMapHeat';
 import type {MapItems} from './treeMapItems';
 
-function Swatch({color, ink, label}: {color: string; ink?: string; label: string}) {
+function Swatch({color, label}: {color: string; label: string}) {
   return (
     <View style={styles.key}>
-      <View style={[styles.swatch, {backgroundColor: color}]}>
-        {ink && <Text style={[styles.mark, {color: ink}]}>✓</Text>}
-      </View>
+      <View style={[styles.swatch, {backgroundColor: color}]} />
       <Text style={styles.text}>{label}</Text>
     </View>
   );
@@ -41,14 +39,10 @@ function BubbleKeys({made, chooses}: {made: string; chooses: string}) {
 /** What the colours of the map stand for, and how much there is on it. */
 export function TreeMapLegend({
   items,
-  mode,
   direction,
-  bubbles,
 }: {
   items: MapItems;
-  mode: HeatMode;
   direction: GraphDirection;
-  bubbles: boolean;
 }) {
   const {palette, scale, index, ends} = items;
   const makes = direction === 'inputs';
@@ -56,38 +50,29 @@ export function TreeMapLegend({
   return (
     <View style={styles.legend}>
       <View style={styles.keys}>
-        {mode === 'gathered' ? (
-          <>
-            <Swatch color={heatColor(palette, scale, 0).fill} label="Still to get" />
-            <Swatch color={palette.done} ink="#ffffff" label="Gathered" />
-          </>
-        ) : (
-          <View
-            accessible
-            accessibilityLabel={`${colored}: the colours go from 1 to ${scale.most}`}
-            style={styles.key}>
-            <Text style={styles.text}>{colored}</Text>
-            <View style={styles.ramp}>
-              {scale.steps.map((least, step) => {
-                const {fill, ink} = heatColor(palette, scale, step);
-                return (
-                  <View key={least} style={[styles.step, {backgroundColor: fill}]}>
-                    <Text style={[styles.mark, {color: ink}]}>{heatStepLabel(scale, step)}</Text>
-                  </View>
-                );
-              })}
-            </View>
+        <View
+          accessible
+          accessibilityLabel={`${colored}: the colours go from 1 to ${scale.most}`}
+          style={styles.key}>
+          <Text style={styles.text}>{colored}</Text>
+          <View style={styles.ramp}>
+            {scale.steps.map((least, step) => {
+              const {fill, ink} = heatColor(palette, scale, step);
+              return (
+                <View key={least} style={[styles.step, {backgroundColor: fill}]}>
+                  <Text style={[styles.mark, {color: ink}]}>{heatStepLabel(scale, step)}</Text>
+                </View>
+              );
+            })}
           </View>
-        )}
+        </View>
         {ends.some(items.isSupplied) && (
           <Swatch color={palette.supplied} label="Byproducts" />
         )}
-        {bubbles && (
-          <BubbleKeys
-            made={makes ? 'Crafted' : 'Opened'}
-            chooses={makes ? 'Set recipe' : 'Choose a use'}
-          />
-        )}
+        <BubbleKeys
+          made={makes ? 'Crafted' : 'Opened'}
+          chooses={makes ? 'Set recipe' : 'Choose a use'}
+        />
       </View>
       <Text style={styles.text}>
         {index.recipes.toLocaleString()} {index.recipes === 1 ? 'recipe' : 'recipes'}
@@ -130,8 +115,6 @@ const styles = StyleSheet.create({
   swatch: {
     width: 18,
     height: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
     borderRadius: 4,
   },
   bubble: {

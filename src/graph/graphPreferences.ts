@@ -48,12 +48,6 @@ const TOGGLES = {
     initially: false,
     followsAccount: false,
   },
-  mapBoxes: {
-    storageKey: 'graphMapBoxes',
-    label: 'Whether the map shows boxes',
-    initially: false,
-    followsAccount: false,
-  },
 } satisfies Record<string, GraphToggleSetting>;
 
 export type GraphToggle = keyof typeof TOGGLES;

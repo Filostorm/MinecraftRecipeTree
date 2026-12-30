@@ -6,9 +6,9 @@ import {theme} from '../theme';
 import {controlState} from '../ui/controlState';
 import {MapChoice} from './TreeMapChoice';
 import {ItemTile} from './TreeMapItemCard';
-import {heatAmount, type HeatMode} from './treeMapHeat';
+import {heatAmount} from './treeMapHeat';
 import type {IndexedItem} from './treeMapIndex';
-import {countPlaces, isDone, type MapItems} from './treeMapItems';
+import {countPlaces, type MapItems} from './treeMapItems';
 
 type ItemKind = 'ends' | 'made' | 'all';
 
@@ -54,37 +54,26 @@ const ListRow = React.memo(function ListRow({
   );
 });
 
-/** Every item of the tree once, the one that matters most first. The map in words. */
+/** Every item of the tree once, the one it takes the most of first. The map in words. */
 export function TreeMapList({
   items,
-  mode,
   chosen,
   onChoose,
 }: {
   items: MapItems;
-  mode: HeatMode;
   chosen: IndexedItem | null;
   onChoose: (item: IndexedItem) => void;
 }) {
-  const {index, nameOf, itemLook, progressOf} = items;
+  const {index, nameOf, itemLook} = items;
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<ItemKind>('ends');
 
   const sorted = useMemo(() => {
-    const isGathered = (item: IndexedItem) => item.places.every(place => isDone(progressOf(place)));
     const amountOf = (item: IndexedItem) => heatAmount(item.key, item.amount) ?? -1;
-    const rankOf = (item: IndexedItem): [number, number] => [
-      mode === 'gathered' && isGathered(item) ? 0 : 1,
-      amountOf(item),
-    ];
     return index.items
-      .map(item => ({item, rank: rankOf(item), words: [normalizeSearchText(nameOf(item))]}))
-      .sort((left, right) =>
-        left.rank[0] === right.rank[0]
-          ? Number(right.rank[1] > left.rank[1]) - Number(right.rank[1] < left.rank[1])
-          : right.rank[0] - left.rank[0],
-      );
-  }, [index, mode, nameOf, progressOf]);
+      .map(item => ({item, amount: amountOf(item), words: [normalizeSearchText(nameOf(item))]}))
+      .sort((left, right) => right.amount - left.amount);
+  }, [index, nameOf]);
 
   const shown = useMemo(() => {
     const words = normalizeSearchText(query);

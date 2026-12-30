@@ -1,6 +1,6 @@
 import {useCallback, useMemo} from 'react';
 import {useData} from '../data/DataContext';
-import {formatFullQuantity, formatIngredientQuantity} from '../data/ingredientQuantities';
+import {formatIngredientQuantity} from '../data/ingredientQuantities';
 import {displayIngredientName} from '../data/ingredientTags';
 import {projecteEmcIconItemKey} from '../data/projecteEmc';
 import {useThemePreference} from '../ui/themePreference';
@@ -21,7 +21,6 @@ import {
   heatPalette,
   heatScaleFor,
   heatStep,
-  type HeatMode,
   type HeatPalette,
   type HeatScale,
 } from './treeMapHeat';
@@ -59,11 +58,8 @@ export interface MapItems {
   /** How many are still needed at one place. */
   amountAt(node: ItemTreeNode): number | null;
   isSupplied(node: ItemTreeNode): boolean;
-  lookOf(node: ItemTreeNode): ItemLook;
-  /** The same for an item as a whole, wherever the tree asks for it. */
   itemLook(item: IndexedItem): ItemLook;
   bubbleLook(item: IndexedItem): BubbleLook;
-  noteOf(node: ItemTreeNode): MapNote;
   itemNote(item: IndexedItem): MapNote;
   /** Where the item can be given a recipe that it does not have yet. */
   openPlaceOf(item: IndexedItem): ItemTreeNode | undefined;
@@ -78,8 +74,8 @@ export const isDone = ({gathered, total}: BranchProgress) => total > 0 && gather
 /** "14 places", or "1 place". */
 export const countPlaces = (places: number) => `${places} ${places === 1 ? 'place' : 'places'}`;
 
-/** What the map and its list say about the items of a tree, coloured one way or another. */
-export function useMapItems(tree: MappedTree, mode: HeatMode): MapItems {
+/** What the map and its list say about the items of a tree. */
+export function useMapItems(tree: MappedTree): MapItems {
   const {root, version, direction, totals, amountFor, canOpen} = tree;
   const data = useData();
   const {itemsByKey, imageUrl, descriptor, manifest} = data;
@@ -179,54 +175,22 @@ export function useMapItems(tree: MappedTree, mode: HeatMode): MapItems {
       ),
     [totals],
   );
-  const {lookOf, itemLook} = useMemo(() => {
-    const cold = heatColor(palette, scale, 0);
-    const done = {fill: palette.done, ink: '#ffffff'};
-    const supplied = {fill: palette.supplied, ink: '#ffffff'};
-    const pictureOf = (node: Pick<ItemTreeNode, 'key' | 'tag'>) => {
-      const iconKey = projecteEmcIconItemKey(node.key);
+  const itemLook = useCallback(
+    (item: IndexedItem): ItemLook => {
+      const iconKey = projecteEmcIconItemKey(item.key);
       const icon = imageUrl(itemsByKey.get(iconKey)?.icon);
-      return {name: nameOf(node), iconKey, ...(icon === undefined ? {} : {icon})};
-    };
-    const progressText = (places: readonly ItemTreeNode[], amount: string) => {
-      const {gathered, total} = places.map(progressOf).reduce((sum, place) => ({
-        gathered: sum.gathered + place.gathered,
-        total: sum.total + place.total,
-      }));
-      if (total > 0 && gathered === total) return '✓';
-      return total > 1 ? `${gathered}/${total}` : amount;
-    };
-    const describe = (
-      node: ItemTreeNode,
-      places: readonly ItemTreeNode[],
-      amount: number | null,
-    ): ItemLook => {
-      const item = index.itemOf(node);
-      const amountText = formatIngredientQuantity(node.key, amount);
-      if (places.every(isSupplied)) return {...pictureOf(node), ...supplied, value: 'supplied'};
-      if (mode === 'gathered') {
-        const colors = places.every(place => isDone(progressOf(place))) ? done : cold;
-        return {...pictureOf(node), ...colors, value: progressText(places, amountText)};
+      const picture = {name: nameOf(item), iconKey, ...(icon === undefined ? {} : {icon})};
+      if (item.places.every(isSupplied)) {
+        return {...picture, fill: palette.supplied, ink: '#ffffff', value: 'supplied'};
       }
-      // By the item as a whole, so that the same item is the same colour wherever it is.
-      const colors = heatColor(palette, scale, heatStep(scale, item.places.length));
-      return {...pictureOf(node), ...colors, value: amountText};
-    };
-
-    // A canvas asks for thousands of these on every frame while the map moves.
-    const looks = new Map<string, ItemLook>();
-    return {
-      lookOf: (node: ItemTreeNode) => {
-        let look = looks.get(node.id);
-        if (!look) {
-          look = describe(node, [node], amountAt(node));
-          looks.set(node.id, look);
-        }
-        return look;
-      },
-      itemLook: (item: IndexedItem) => describe(item.places[0], item.places, item.amount),
-    };
-  }, [amountAt, imageUrl, index, isSupplied, itemsByKey, mode, nameOf, palette, progressOf, scale]);
+      return {
+        ...picture,
+        ...heatColor(palette, scale, heatStep(scale, item.places.length)),
+        value: formatIngredientQuantity(item.key, item.amount),
+      };
+    },
+    [imageUrl, isSupplied, itemsByKey, nameOf, palette, scale],
+  );
 
   const bubbleLook = useCallback(
     (item: IndexedItem): BubbleLook => ({
@@ -249,7 +213,6 @@ export function useMapItems(tree: MappedTree, mode: HeatMode): MapItems {
       const details = [
         howOften(item),
         open ? choose : item.crafted > 0 && made,
-        mode === 'gathered' && item.places.every(place => isDone(progressOf(place))) && 'Gathered',
       ];
       return {
         value: formatIngredientQuantity(item.key, item.amount),
@@ -257,31 +220,8 @@ export function useMapItems(tree: MappedTree, mode: HeatMode): MapItems {
         details: details.filter(detail => typeof detail === 'string'),
       };
     },
-    [direction, howOften, mode, nameOf, openPlaceOf, progressOf],
+    [direction, howOften, nameOf, openPlaceOf],
   );
-  const noteOf = useCallback(
-    (node: ItemTreeNode): MapNote => {
-      const item = index.itemOf(node);
-      const here = formatFullQuantity(node.key, amountAt(node));
-      const inAll = `${formatFullQuantity(item.key, item.amount)} in all`;
-      const parent = index.parents.get(node.id);
-      const covered = coverage.get(node.id);
-      const details = [
-        item.places.length > 1 && `${inAll}, ${howOften(item).toLowerCase()}`,
-        parent && `${direction === 'inputs' ? 'For' : 'From'} ${nameOf(parent)}`,
-        covered &&
-          `Byproducts bring in ${formatFullQuantity(node.key, covered.creditedAmount)}`,
-        mode === 'gathered' && isDone(progressOf(node)) && 'Gathered',
-      ];
-      return {
-        value: here,
-        name: nameOf(node),
-        details: details.filter(detail => typeof detail === 'string'),
-      };
-    },
-    [amountAt, coverage, direction, howOften, index, mode, nameOf, progressOf],
-  );
-
   return {
     index,
     ends,
@@ -291,10 +231,8 @@ export function useMapItems(tree: MappedTree, mode: HeatMode): MapItems {
     modOf,
     amountAt,
     isSupplied,
-    lookOf,
     itemLook,
     bubbleLook,
-    noteOf,
     itemNote,
     openPlaceOf,
     progressOf,

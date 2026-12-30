@@ -72,8 +72,8 @@ Expo 56 does not set up. `plugins/withSceneLifecycle.cjs` adds it to the generat
 
 ## Large trees
 
-The tree has a map (Map, bottom left): bubbles or boxes sized by the required amount and coloured
-by how often an item is used. `node --test "src/graph/*.test.mjs"` covers its layout. The map is
+The tree has a map (Map, bottom left): bubbles sized by the required amount and coloured by how
+often an item is used. `node --test "src/graph/*.test.mjs"` covers its layout. The map is
 the view for trees that cannot fit the screen; the tree itself opens at the starting item.
 
 ## Automatic tree-history sync feasibility
