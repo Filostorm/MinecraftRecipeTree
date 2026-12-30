@@ -26,8 +26,9 @@ raw IP addresses are saved in the popularity table. Client deduplication is not 
 
 ## Automatic tree sync
 
-Signed-in accounts keep recipe trees together across the web viewer, the mobile app and the
-Minecraft 1.20.1 / 1.21.1 mods. Recipe choices and viewer settings sync separately (see below);
+A sync code keeps recipe trees together across the web viewer, the mobile app and the three
+Minecraft mods, without an account. Signing in adds the trees and codes of a person's other devices.
+Recipe choices and viewer settings sync separately (see below);
 the per-publication recipe favorites keep their existing authenticated storage.
 
 - **Records.** One row per tree in `account_trees` (migration `0012_account_sync`; the Worker also
@@ -58,10 +59,31 @@ the per-publication recipe favorites keep their existing authenticated storage.
   another pack's tree switches to that pack first; a tree whose pack the site does not publish can
   only be opened in Minecraft. The dialog also has the kept-both notice, and the linked
   Minecraft installs with **Unlink**. Deleting the account deletes its trees and device tokens.
-- **Minecraft link.** The mod asks `POST /api/sync/link/start` for a short code and shows
-  `<site>/link?code=<code>`. `/link` redirects to `/?link=<code>`; the signed-in site shows the
-  install name and asks before approving. The mod then receives its own revocable `mrtd_…` bearer
-  token, which can only read and write trees and recipe choices. No password is typed in game.
+- **Minecraft.** See **Sync codes**. Installs linked by an earlier mod version keep their account
+  link, and `POST /api/sync/link/start` and `/poll` still serve those versions.
+
+## Sync codes
+
+A code stands for one shared set of trees and recipe choices of one pack, called a world on the
+server (`worker/syncWorlds.ts`, tables in migration `0013_sync_worlds`).
+
+- **Scope.** The mod's **Import / Export → Sync** screen makes a code for *every world* of the pack or for
+  *this world only*. A world with its own code uses that one; the others use the every-world code
+  (`RecipeTreeSyncWorlds`, state in `config/recipe-tree-sync.json` and
+  `config/recipe-tree-sync-worlds/`). Disconnecting a world's own code returns it to the every-world
+  code. In-game favorites belong to the install, so they follow whichever code is active.
+- **Entering one.** The site and the app open **Sync world** from the header or the ••• menu; the mod
+  has **Or type a code** on its Sync screen. `<site>/link?code=<code>` opens the dialog with the code
+  filled in and never connects by itself. No account is needed on any side.
+- **What it grants.** Anyone with a code can read and change its trees. Codes have 10 characters from
+  a 28-letter alphabet (about 48 bits); each device receives its own revocable token (`mrtd_…`
+  Minecraft, `mrtv_…` viewer). Ten wrong codes or 20 new worlds per 15 minutes per client are refused.
+- **With an account.** Signed-in devices remember their codes on the account, which carries them to
+  the person's other devices. An every-world code also receives the account's trees and choices for
+  that pack. Browsing history and settings stay with the account and are never shared by a code.
+- **Limits.** 40 devices per code (the least recently used one is replaced), 60 codes per account,
+  200 trees and 25 MiB per code. Worlds that never held a tree are removed after 30 days.
+- **Names sent.** Pack, Minecraft version and the world's display name. A server's address is never sent.
 
 ## Recipe choice and settings sync
 
@@ -122,7 +144,7 @@ and the mods' `RecipeTreeSync*` tests) cover the protocol and both engines again
 account; they do not replace this run. Do not advertise tree sync until these checks pass, and do
 not advertise recipe history as synced at all.
 
-### In-game verification status (2026-12-29)
+### Account-link verification status (2026-12-29, before sync codes)
 
 Run against a local copy of the Worker's sync handler with one test account shared by every install,
 not against beta or production.
@@ -143,9 +165,6 @@ not against beta or production.
 - Deployed to beta and production on 2026-12-29 (see the deployment verification logs).
 - Not yet run: signed-in sync in the phone app or on the deployed sites, two signed-in browsers,
   expired sessions, account switching during an upload, and a publication change.
-- Known rough edges: after an install is removed on the site, the game says to link again but the
-  player must first choose **Unlink this install**; unlinking in game leaves the install listed under
-  Account until it is removed there.
 
 ### Recipe choice and settings sync verification status (2026-12-06)
 

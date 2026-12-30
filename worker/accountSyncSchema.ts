@@ -67,6 +67,35 @@ export const accountSyncSchemaStatements = [
    ON account_device_links (user_code)`,
   `CREATE INDEX IF NOT EXISTS account_device_links_rate_limit_idx
    ON account_device_links (client_hash, created_at)`,
+  // A world is a set of trees reached by its code. Its trees, choices and devices live in the
+  // account tables under a `users` row of their own (provider 'world') that nobody signs in to.
+  `CREATE TABLE IF NOT EXISTS sync_worlds (
+    id TEXT PRIMARY KEY NOT NULL,
+    code TEXT NOT NULL,
+    minecraft_version TEXT NOT NULL,
+    pack_name TEXT NOT NULL,
+    world_name TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS sync_worlds_code_idx ON sync_worlds (code)`,
+  `CREATE TABLE IF NOT EXISTS account_worlds (
+    user_id TEXT NOT NULL,
+    world_id TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, world_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (world_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS account_worlds_world_idx ON account_worlds (world_id)`,
+  `CREATE TABLE IF NOT EXISTS sync_code_attempts (
+    id TEXT PRIMARY KEY NOT NULL,
+    client_hash TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS sync_code_attempts_client_idx
+   ON sync_code_attempts (client_hash, kind, created_at)`,
 ] as const;
 
 const initializedDatabases = new WeakMap<object, Promise<void>>();
@@ -97,6 +126,8 @@ export function accountSyncDeletionStatements(
   userId: string,
 ): D1PreparedStatement[] {
   return [
+    db.prepare('DELETE FROM account_worlds WHERE user_id = ? OR world_id = ?').bind(userId, userId),
+    db.prepare('DELETE FROM sync_worlds WHERE id = ?').bind(userId),
     db.prepare('DELETE FROM account_device_links WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM account_devices WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM account_trees WHERE user_id = ?').bind(userId),

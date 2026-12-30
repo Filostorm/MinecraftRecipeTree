@@ -18,7 +18,7 @@ import {AccountSyncSection} from '../sync/AccountSyncSection';
 import {theme} from '../theme';
 
 // The native account surface lives in the Settings tab. The web adapter remains a modal.
-export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom, onInterfaceZoomChange, onContentZoomChange, onContentZoomComplete}: {
+export function AccountModal({onClose, onOpenHistory, onSyncWorld, interfaceZoom, contentZoom, onInterfaceZoomChange, onContentZoomChange, onContentZoomComplete}: {
   visible: boolean;
   interfaceZoom: number;
   contentZoom: number;
@@ -27,6 +27,7 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
   onContentZoomComplete(value: number): void;
   onClose(): void;
   onOpenDonations(): void;
+  onSyncWorld(): void;
   onOpenHistory?(): void;
 }) {
   const account = useUser();
@@ -121,6 +122,8 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
         )}
       </View>
 
+      <AccountSyncSection onSyncWorld={onSyncWorld} />
+
       <View style={s.sectionHeading}>
         <Text style={s.sectionTitle} accessibilityRole="header">Downloads</Text>
         <Text style={s.meta}>{downloads.length} saved · {formatBytes(totalBytes)}</Text>
@@ -179,13 +182,7 @@ export function AccountModal({onClose, onOpenHistory, interfaceZoom, contentZoom
           <View style={s.grow}><Text style={s.title}>Tree history</Text><Text style={s.detail}>Saved trees for your current pack</Text></View>
           <Text style={s.chevron}>›</Text>
         </TouchableOpacity>
-        {!account.user && (
-          <View style={[s.packRow, s.separator]}>
-            <View style={s.grow}><Text style={s.title}>Tree sync</Text><Text style={s.detail}>Sign in to keep your trees together across this app, the web and Minecraft.</Text></View>
-          </View>
-        )}
       </View>
-      <AccountSyncSection />
       {attribution && <DatasetDisclaimer attribution={attribution} variant="menu" />}
       {account.user && (
         <View style={s.session}>

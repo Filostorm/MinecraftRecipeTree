@@ -10,6 +10,7 @@ import React, {
 import {AppState, Platform} from 'react-native';
 import {useUser} from '../account/UserContext';
 import {accountFetch} from '../account/supabaseClient';
+import type {DatasetDescriptor} from '../data/datasetCatalog';
 import {
   IDLE_POLL_MS,
   livePollDelay,
@@ -18,8 +19,11 @@ import {
   type TreeSyncSource,
   type TreeSyncState,
 } from './treeSyncEngine';
+import {SIGNED_OUT_STATE, TreeSyncHub} from './treeSyncHub';
 import {newTreeId} from './uuid';
+import {worldFetch} from './worldFetch';
 import {RecordSyncEngine} from './recordSyncEngine';
+import {SyncWorldStore, type SyncedWorld} from './syncWorlds';
 import {announceSettingsApplied, onSettingChanged, settingsAdapter} from './syncedSettings';
 
 /** A local edit waits this long for the next one before its tree is serialized. */
@@ -27,14 +31,9 @@ const LOCAL_EDIT_DEBOUNCE_MS = 1200;
 /** Returning to the app, focusing the window and coming back online often arrive together. */
 const FOREGROUND_SYNC_MIN_INTERVAL_MS = 5000;
 
-const SIGNED_OUT_STATE: TreeSyncState = {
-  status: 'signed-out',
-  message: null,
-  atLimit: false,
-  pendingCount: 0,
-  lastSyncedAt: null,
-  trees: [],
-  keptBoth: [],
+const WORLD_WORDS = {
+  refused: 'A sync code no longer works on this device. Enter it again.',
+  full: 'This world holds as many trees as it can. Delete a synced tree to save new ones.',
 };
 
 export interface LinkedSyncDevice {
@@ -45,8 +44,21 @@ export interface LinkedSyncDevice {
 }
 
 interface TreeSyncContextValue {
-  /** True while an account is signed in; trees stay device-local otherwise. */
+  /** True with an account or a sync code; trees stay device-local otherwise. */
   enabled: boolean;
+  signedIn: boolean;
+  /** Where the open pack syncs; changes once that owner is ready to receive trees. */
+  owner: string | null;
+  /** Worlds joined by their code, most recent first. */
+  worlds: readonly SyncedWorld[];
+  /** The world that trees of the open pack sync with. */
+  activeWorld: SyncedWorld | null;
+  /** Tells sync which pack is on screen. */
+  setPack(pack: PackDescriptor): void;
+  /** Joins the world with this code; no account is needed. */
+  connectWorld(code: string): Promise<SyncedWorld>;
+  chooseWorld(world: SyncedWorld): void;
+  disconnectWorld(worldId: string): Promise<void>;
   state: TreeSyncState;
   /** Trees changed on another device and not yet opened here, newest first. */
   remoteChanges: readonly SyncedTreeSummary[];
@@ -78,25 +90,36 @@ interface TreeSyncContextValue {
   openRequest: {treeId: string; nonce: number} | null;
   requestOpenTree(treeId: string): void;
   clearOpenRequest(): void;
-  /** A Minecraft link code waiting to be approved, e.g. from the mod's `/link?code=` address. */
+  /** A code waiting to be entered, e.g. from the mod's `/link?code=` address. */
   linkCodeDraft: string;
   setLinkCodeDraft(code: string): void;
-  describeLinkCode(code: string): Promise<{deviceName: string; account: string}>;
-  approveLinkCode(code: string): Promise<void>;
   listDevices(): Promise<LinkedSyncDevice[]>;
   removeDevice(deviceId: string): Promise<void>;
-  /** Recipe choices and settings for the signed-in account; null when signed out. */
+  /** Recipe choices for the open pack: its world's, or the account's; null without either. */
   recordEngine(): RecordSyncEngine | null;
   /** Changes whenever recipe choices arrive from the account. */
   choicesVersion: number;
   /** Status of recipe choice and settings sync, when it has something to report. */
   recordsMessage: string | null;
+  /** Why a tree open here cannot sync, or null. */
+  treeMessage: string | null;
 }
+
+type PackDescriptor = Pick<DatasetDescriptor, 'minecraftVersion' | 'displayName' | 'slug'>;
 
 const TreeSyncContext = createContext<TreeSyncContextValue | null>(null);
 
 function syncSource(): TreeSyncSource {
   return Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
+}
+
+function deviceStorage(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch (error) {
+    console.warn('Tree sync progress is kept in memory because localStorage is unavailable.', error);
+    return null;
+  }
 }
 
 async function accountJson(path: string, init?: RequestInit): Promise<Record<string, unknown>> {
@@ -117,12 +140,46 @@ async function listLinkedDevices(): Promise<LinkedSyncDevice[]> {
   return body.devices as LinkedSyncDevice[];
 }
 
+const accountKey = (userId: string) => `account:${userId}`;
+const worldKey = (world: SyncedWorld) => `world:${world.id}:${world.token}`;
+
 export function TreeSyncProvider({children}: {children: React.ReactNode}) {
   const {user} = useUser();
   const userId = user?.id ?? null;
-  const engineRef = useRef<TreeSyncEngine | null>(null);
+  const hubRef = useRef<TreeSyncHub | null>(null);
+  hubRef.current ??= new TreeSyncHub();
+  const hub = hubRef.current;
+  const recordEngines = useRef(new Map<string, RecordSyncEngine>());
+  const activeKey = useRef<string | null>(null);
+  const [owner, setOwner] = useState<string | null>(null);
+  const [unsyncable, setUnsyncable] = useState<ReadonlySet<string>>(new Set());
+  const markSyncable = useCallback((buildId: string, syncable: boolean) => {
+    setUnsyncable(current => {
+      if (current.has(buildId) !== syncable) return current;
+      const next = new Set(current);
+      if (syncable) next.delete(buildId);
+      else next.add(buildId);
+      return next;
+    });
+  }, []);
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
   const [state, setState] = useState<TreeSyncState>(SIGNED_OUT_STATE);
   const [remoteChanges, setRemoteChanges] = useState<SyncedTreeSummary[]>([]);
+  // Read after mounting: the server renders without this device's worlds.
+  const [worlds, setWorlds] = useState<readonly SyncedWorld[]>([]);
+  const [pack, setPack] = useState<PackDescriptor | null>(null);
+  const storeRef = useRef<SyncWorldStore | null>(null);
+  const worldStore = useCallback(() => {
+    storeRef.current ??= new SyncWorldStore({
+      storage: deviceStorage(),
+      deviceName: Platform.OS === 'ios' ? 'iPhone app' : Platform.OS === 'android' ? 'Android app' : 'Website',
+      worldRequest: worldFetch,
+      accountRequest: (path, init) => accountFetch(path, init),
+      onChange: () => setWorlds(storeRef.current?.worlds(userIdRef.current) ?? []),
+    });
+    return storeRef.current;
+  }, []);
   const localEdits = useRef(
     new Map<string, {timer: ReturnType<typeof setTimeout> | null; serialize: () => Promise<string>}>(),
   );
@@ -132,88 +189,141 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
   const lastRemoteChange = useRef(0);
   const [openRequest, setOpenRequest] = useState<{treeId: string; nonce: number} | null>(null);
   const [linkCodeDraft, setLinkCodeDraft] = useState('');
-  const recordEngineRef = useRef<RecordSyncEngine | null>(null);
   const [choicesVersion, setChoicesVersion] = useState(0);
   const [recordsMessage, setRecordsMessage] = useState<string | null>(null);
-  const recordEngine = useCallback(() => recordEngineRef.current, []);
+  const recordEngine = useCallback(
+    () => (activeKey.current === null ? null : recordEngines.current.get(activeKey.current) ?? null),
+    [],
+  );
+
+  /** The account's worlds join this device, and worlds joined here join the account. */
+  const reconcileWorlds = useCallback(() => {
+    const account = userIdRef.current;
+    if (!account) return;
+    void worldStore().reconcile(account).catch(error => {
+      console.warn('The sync codes of this account could not be brought up to date.', error);
+    });
+  }, [worldStore]);
 
   useEffect(() => {
-    if (!userId) {
-      engineRef.current = null;
-      recordEngineRef.current = null;
-      setRecordsMessage(null);
-      setState(SIGNED_OUT_STATE);
-      setRemoteChanges([]);
-      setOpenRequest(null);
-      return;
-    }
-    let storage: Storage | null = null;
-    try {
-      storage = globalThis.localStorage ?? null;
-    } catch (error) {
-      console.warn('Tree sync progress is kept in memory because localStorage is unavailable.', error);
-    }
-    const engine = new TreeSyncEngine({
-      userId,
-      source: syncSource(),
-      storage,
-      request: (path, init) => accountFetch(path, init),
-      newId: newTreeId,
-      onChange: () => {
-        if (engineRef.current !== engine) return;
-        setState(engine.getState());
-        const changes = engine.takeRemoteChanges();
-        if (changes.length === 0) return;
-        lastRemoteChange.current = Date.now();
-        setRemoteChanges(current => {
-          const byId = new Map(current.map(change => [change.id, change]));
-          for (const change of changes) byId.set(change.id, change);
-          return [...byId.values()].sort((left, right) => right.revision - left.revision);
-        });
-      },
-    });
-    engineRef.current = engine;
-    setState(engine.getState());
-    setRemoteChanges([]);
-    const records = new RecordSyncEngine({
-      userId,
-      source: syncSource(),
-      storage,
-      settings: storage ? settingsAdapter(storage) : null,
-      request: (path, init) => accountFetch(path, init),
-      onRemote: change => {
-        if (recordEngineRef.current !== records) return;
-        announceSettingsApplied(change.settings);
-        if (change.choices) setChoicesVersion(current => current + 1);
-      },
-      onStatus: () => {
-        if (recordEngineRef.current !== records) return;
-        const status = records.getStatus();
-        setRecordsMessage(status.status === 'error' || status.atLimit ? status.message : null);
-      },
-    });
-    recordEngineRef.current = records;
-    const stopSettingReports = onSettingChanged(keys => {
-      for (const key of keys) records.noteSettingChanged(key);
-    });
-    lastForegroundSync.current = Date.now();
-    void engine.sync();
-    void records.sync();
+    setWorlds(worldStore().worlds(userId));
+    if (!userId) return;
+    reconcileWorlds();
     const edits = localEdits.current;
     return () => {
-      stopSettingReports();
-      records.dispose();
-      if (recordEngineRef.current === records) recordEngineRef.current = null;
       // Edits queued for the previous account must never be sent as the next one.
       for (const edit of edits.values()) if (edit.timer) clearTimeout(edit.timer);
       edits.clear();
-      engine.dispose();
-      if (engineRef.current === engine) engineRef.current = null;
+      setRemoteChanges([]);
+      setUnsyncable(new Set());
+      setOpenRequest(null);
     };
-  }, [userId]);
+  }, [reconcileWorlds, userId, worldStore]);
+
+  // One engine per owner: the account, and every world. A world's token is part of its identity.
+  useEffect(() => {
+    const storage = deviceStorage();
+    const wanted = new Map<string, SyncedWorld | null>();
+    if (userId) wanted.set(accountKey(userId), null);
+    for (const world of worlds) wanted.set(worldKey(world), world);
+    for (const {key} of [...hub.members()]) {
+      if (wanted.has(key)) continue;
+      hub.remove(key);
+      recordEngines.current.get(key)?.dispose();
+      recordEngines.current.delete(key);
+    }
+    const refresh = () => {
+      setState(hub.getState());
+      const changes = hub.takeRemoteChanges();
+      if (changes.length === 0) return;
+      lastRemoteChange.current = Date.now();
+      setRemoteChanges(current => {
+        const byId = new Map(current.map(change => [change.id, change]));
+        for (const change of changes) byId.set(change.id, change);
+        return [...byId.values()].sort((left, right) => right.updatedAt - left.updatedAt);
+      });
+    };
+    for (const [key, world] of wanted) {
+      if (hub.members().some(member => member.key === key)) continue;
+      const current = () => hub.members().some(member => member.key === key);
+      const request = (path: string, init?: RequestInit) =>
+        world ? worldFetch(world.token, path, init) : accountFetch(path, init);
+      const shared = {userId: world ? `world-${world.id}` : userId!, source: syncSource(), storage, request};
+      const engine = new TreeSyncEngine({
+        ...shared,
+        newId: newTreeId,
+        ...(world ? {words: WORLD_WORDS} : {}),
+        onChange: () => {
+          if (current()) refresh();
+        },
+      });
+      const records = new RecordSyncEngine({
+        ...shared,
+        // Settings are about a person, so only an account carries them.
+        settings: storage && !world ? settingsAdapter(storage) : null,
+        onRemote: change => {
+          if (!current()) return;
+          announceSettingsApplied(change.settings);
+          if (change.choices) setChoicesVersion(version => version + 1);
+        },
+        onStatus: () => {
+          if (!current()) return;
+          const troubled = [...recordEngines.current.values()]
+            .map(other => other.getStatus())
+            .find(status => status.status === 'error' || status.atLimit);
+          setRecordsMessage(troubled?.message ?? null);
+        },
+      });
+      hub.add({key, worldId: world?.id ?? null, engine});
+      recordEngines.current.set(key, records);
+      lastForegroundSync.current = Date.now();
+      void engine.sync();
+      void records.sync();
+    }
+    if (wanted.size === 0) setRecordsMessage(null);
+    setState(hub.getState());
+  }, [hub, userId, worlds]);
+
+  const activeWorld = useMemo(
+    () => (pack ? worldStore().worldForPack(userId, pack) : null),
+    // `worlds` changes with every choice the store records.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pack, userId, worldStore, worlds],
+  );
+  // After the engines above, so the active one exists by the time its choices are applied.
+  useEffect(() => {
+    const key = activeWorld ? worldKey(activeWorld) : userId ? accountKey(userId) : null;
+    activeKey.current = key;
+    if (!hub.setActive(key)) return;
+    setOwner(key);
+    setState(hub.getState());
+    setChoicesVersion(version => version + 1);
+  }, [activeWorld, hub, userId]);
 
   useEffect(() => {
     if (!userId) return;
+    const stop = onSettingChanged(keys => {
+      for (const key of keys) recordEngines.current.get(accountKey(userId))?.noteSettingChanged(key);
+    });
+    return stop;
+  }, [userId]);
+
+  useEffect(() => {
+    const engines = recordEngines.current;
+    return () => {
+      for (const {key} of [...hub.members()]) hub.remove(key);
+      for (const records of engines.values()) records.dispose();
+      engines.clear();
+    };
+  }, [hub]);
+
+  const syncRecords = useCallback(() => {
+    for (const records of recordEngines.current.values()) void records.sync();
+  }, []);
+
+  const enabled = userId !== null || worlds.length > 0;
+  useEffect(() => {
+    if (!enabled) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let recordsCheckedAt = Date.now();
     let returnedAt = Date.now();
@@ -226,8 +336,7 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
     const scheduleCheck = () => {
       if (timer) clearTimeout(timer);
       timer = null;
-      const engine = engineRef.current;
-      if (!engine || !onScreen()) return;
+      if (!onScreen()) return;
       const lastActivity = Math.max(returnedAt, lastLocalEdit.current, lastRemoteChange.current);
       timer = setTimeout(() => {
         timer = null;
@@ -236,12 +345,13 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
         // Trees are what people watch change; choices and settings can follow within a minute.
         if (now - recordsCheckedAt >= IDLE_POLL_MS) {
           recordsCheckedAt = now;
-          void recordEngineRef.current?.sync();
+          syncRecords();
+          reconcileWorlds();
         }
-        void (engineRef.current?.poll() ?? Promise.resolve()).finally(() => {
+        void hub.poll().finally(() => {
           if (!stopped) scheduleCheck();
         });
-      }, livePollDelay(engine.getState().status, Date.now() - lastActivity));
+      }, livePollDelay(hub.getState().status, Date.now() - lastActivity));
     };
     const stop = () => {
       stopped = true;
@@ -254,8 +364,9 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
       scheduleCheck();
       if (now - lastForegroundSync.current < FOREGROUND_SYNC_MIN_INTERVAL_MS) return;
       lastForegroundSync.current = now;
-      void engineRef.current?.sync();
-      void recordEngineRef.current?.sync();
+      void hub.sync();
+      syncRecords();
+      reconcileWorlds();
     };
     if (Platform.OS !== 'web') {
       const subscription = AppState.addEventListener('change', next => {
@@ -279,41 +390,44 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
       window.removeEventListener('focus', foreground);
       window.removeEventListener('online', foreground);
     };
-  }, [userId]);
+  }, [enabled, hub, reconcileWorlds, syncRecords]);
 
   const serializeNow = useCallback((buildId: string, serialize: () => Promise<string>) => {
-    const engine = engineRef.current;
-    if (!engine) return;
+    const account = userIdRef.current;
     // The serializer reads the live tree synchronously before its first await, so starting it
     // here captures the tree as it is now even if its screen unmounts a moment later.
     void serialize()
       .then(json => {
-        if (engineRef.current === engine) engine.noteLocal(buildId, JSON.parse(json));
+        if (userIdRef.current === account) hub.noteLocal(buildId, JSON.parse(json));
+        markSyncable(buildId, true);
       })
       .catch(error => {
-        console.warn('A recipe tree could not be prepared for account sync.', error);
+        console.warn('A recipe tree could not be prepared for sync.', error);
+        markSyncable(buildId, false);
       });
-  }, []);
+  }, [hub, markSyncable]);
 
   const noteLocalTree = useCallback(
     (buildId: string, serialize: () => Promise<string>, restored: boolean) => {
-      if (!engineRef.current) return;
+      if (hub.members().length === 0) return;
       const edits = localEdits.current;
       const waiting = edits.get(buildId);
       if (waiting?.timer) clearTimeout(waiting.timer);
       if (restored) {
         edits.delete(buildId);
-        const engine = engineRef.current;
+        const account = userIdRef.current;
         const untouched = autoOpened.current.delete(buildId);
         void serialize()
           .then(json => {
-            if (engineRef.current !== engine) return;
-            if (untouched) engine.noteUntouched(buildId, JSON.parse(json));
-            else engine.noteRestored(buildId, JSON.parse(json));
+            if (userIdRef.current !== account) return;
+            if (untouched) hub.noteUntouched(buildId, JSON.parse(json));
+            else hub.noteRestored(buildId, JSON.parse(json));
+            markSyncable(buildId, true);
           })
           .catch(error => {
             console.warn('A restored recipe tree could not be compared with its synced copy.', error);
-            engine.cancelBaseline(engine.treeIdForBuild(buildId));
+            hub.cancelBaselineForBuild(buildId);
+            markSyncable(buildId, false);
           });
         return;
       }
@@ -326,7 +440,7 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
         }, LOCAL_EDIT_DEBOUNCE_MS),
       });
     },
-    [serializeNow],
+    [hub, markSyncable, serializeNow],
   );
 
   const flushLocalTree = useCallback(
@@ -342,8 +456,22 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
 
   const value = useMemo<TreeSyncContextValue>(
     () => ({
-      enabled: userId !== null,
+      enabled,
+      signedIn: userId !== null,
+      owner,
+      worlds,
+      activeWorld,
+      setPack,
+      connectWorld: code => worldStore().connect(code, userId),
+      chooseWorld: world => worldStore().choose(world),
+      disconnectWorld: worldId => worldStore().disconnect(worldId, userId),
       state,
+      treeMessage:
+        unsyncable.size === 0
+          ? null
+          : unsyncable.size === 1
+            ? 'One tree stays only on this device: a recipe in it cannot be recognized elsewhere.'
+            : `${unsyncable.size} trees stay only on this device: a recipe in each cannot be recognized elsewhere.`,
       remoteChanges,
       dismissRemoteChanges(ids) {
         if (ids.length === 0) return;
@@ -357,49 +485,30 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
       lastLocalEditAt: () => lastLocalEdit.current,
       flushLocalTree,
       syncNow: () => {
-        void engineRef.current?.sync();
-        void recordEngineRef.current?.sync();
+        void hub.sync();
+        syncRecords();
+        reconcileWorlds();
       },
-      deleteTree: treeId => engineRef.current?.deleteTree(treeId),
-      acknowledgeKeptBoth: () => engineRef.current?.acknowledgeKeptBoth(),
+      deleteTree: treeId => hub.deleteTree(treeId),
+      acknowledgeKeptBoth: () => hub.acknowledgeKeptBoth(),
       hasPending: treeId => {
-        const engine = engineRef.current;
-        if (!engine) return false;
-        if (engine.hasPending(treeId)) return true;
+        if (hub.hasPending(treeId)) return true;
         for (const buildId of localEdits.current.keys()) {
-          if (engine.treeIdForBuild(buildId) === treeId) return true;
+          if (hub.treeIdForBuild(buildId) === treeId) return true;
         }
         return false;
       },
-      treeIdForBuild: buildId => engineRef.current?.treeIdForBuild(buildId) ?? null,
-      buildIdForTree: treeId => engineRef.current?.buildIdForTree(treeId) ?? treeId,
-      async fetchTree(treeId) {
-        const engine = engineRef.current;
-        if (!engine) throw new Error('Sign in to open synced trees.');
-        return engine.fetchDocument(treeId);
-      },
-      expectBaseline: (treeId, revision) => engineRef.current?.expectBaseline(treeId, revision),
-      cancelBaseline: treeId => engineRef.current?.cancelBaseline(treeId),
+      treeIdForBuild: buildId => hub.treeIdForBuild(buildId),
+      buildIdForTree: treeId => hub.buildIdForTree(treeId),
+      fetchTree: async treeId => hub.fetchDocument(treeId),
+      expectBaseline: (treeId, revision) => hub.expectBaseline(treeId, revision),
+      cancelBaseline: treeId => hub.cancelBaseline(treeId),
       openRequest,
       requestOpenTree: treeId =>
         setOpenRequest(current => ({treeId, nonce: (current?.nonce ?? 0) + 1})),
       clearOpenRequest: () => setOpenRequest(null),
       linkCodeDraft,
       setLinkCodeDraft,
-      async describeLinkCode(code) {
-        const body = await accountJson(`/api/sync/link/request?code=${encodeURIComponent(code)}`);
-        if (typeof body.deviceName !== 'string' || typeof body.account !== 'string') {
-          throw new Error('The link code could not be checked.');
-        }
-        return {deviceName: body.deviceName, account: body.account};
-      },
-      async approveLinkCode(code) {
-        await accountJson('/api/sync/link/approve', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({userCode: code}),
-        });
-      },
       listDevices: listLinkedDevices,
       async removeDevice(deviceId) {
         await accountJson(`/api/sync/devices/${encodeURIComponent(deviceId)}`, {method: 'DELETE'});
@@ -409,16 +518,25 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
       recordsMessage,
     }),
     [
+      activeWorld,
       choicesVersion,
+      enabled,
       flushLocalTree,
+      hub,
+      owner,
       linkCodeDraft,
       noteLocalTree,
       openRequest,
+      reconcileWorlds,
       recordEngine,
       recordsMessage,
       remoteChanges,
       state,
+      syncRecords,
+      unsyncable,
       userId,
+      worldStore,
+      worlds,
     ],
   );
 

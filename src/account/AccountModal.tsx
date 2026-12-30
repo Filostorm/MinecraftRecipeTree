@@ -41,11 +41,13 @@ export function AccountModal({
   interfaceZoom = 1,
   onClose,
   onOpenDonations,
+  onSyncWorld,
 }: {
   visible: boolean;
   interfaceZoom?: number;
   onClose(): void;
   onOpenDonations(): void;
+  onSyncWorld(): void;
   onOpenHistory?(): void;
   contentZoom?: number;
   onInterfaceZoomChange?(direction: -1 | 1): void;
@@ -255,7 +257,7 @@ export function AccountModal({
               )}
             </View>
 
-            <AccountSyncSection onOpenTree={onClose} />
+            <AccountSyncSection onOpenTree={onClose} onSyncWorld={onSyncWorld} />
 
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Appearance</Text>

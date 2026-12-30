@@ -109,7 +109,7 @@ import {
   persistGraphSession,
   serializeGraphSession,
 } from './graphSession';
-import {buildPortableTree, type PortableRecipeTree} from './portableTree';
+import {buildPortableTree, portableRecipeKey, type PortableRecipeTree} from './portableTree';
 import {pickPortableTreeFile, sharePortableTree} from './portableTreeTransfer';
 import {TreeShareModal} from './TreeShareModal';
 import {catalystOverride} from './resourceIdentity';
@@ -2196,30 +2196,37 @@ export function GraphScreen({
     );
     const recipes = await data.getRecipes([...refs.values()]);
     const recipeKeys = new Map<string, string>();
-    [...refs].forEach(([key, [categoryIndex]], index) => {
-      const category = data.categories[categoryIndex];
-      const recipe = recipes[index];
-      if (category && recipe?.id) recipeKeys.set(key, `${category.id}|${recipe.id}`);
-    });
+    // Many machine recipes have no id of their own; those are named by their contents, as in game.
+    await Promise.all(
+      [...refs].map(async ([key, [categoryIndex]], index) => {
+        const category = data.categories[categoryIndex];
+        const recipe = recipes[index];
+        const name = category && recipe ? await portableRecipeKey(category.id, recipe) : null;
+        if (name) recipeKeys.set(key, name);
+      }),
+    );
     // Not indented: a tree path is a list of numbers, and giving each its own line doubled the size
     // of the file, enough to push a large tree past the limit for opening it again.
     return JSON.stringify(buildPortableTree(session, data.descriptor, recipeKeys));
   }, [data, graphDirection, root]);
 
   // Account sync. Declared after `portableTreeJson` because that serializer is what gets synced.
-  const {enabled: treeSyncEnabled, noteLocalTree, flushLocalTree} = useTreeSync();
+  const {owner: treeSyncOwner, noteLocalTree, flushLocalTree} = useTreeSync();
   // True until this screen's content has been reported once, and again after every reload:
   // whatever is serialized next was loaded, not edited, so the sync layer must not upload it over
   // the copy it came from. Tracked even while signed out, because the account session usually
   // resolves after a saved tree has already been restored.
   const treeLoadedSinceSyncRef = useRef(true);
+  const reportedOwnerRef = useRef<string | null>(null);
   useEffect(() => {
     if (opening) {
       treeLoadedSinceSyncRef.current = true;
       return;
     }
-    if (!treeSyncEnabled || !isActive) return;
-    const restored = treeLoadedSinceSyncRef.current;
+    if (!treeSyncOwner || !isActive) return;
+    // A code entered or an account signed in while the tree was open counts as loading it too.
+    const restored = treeLoadedSinceSyncRef.current || reportedOwnerRef.current !== treeSyncOwner;
+    reportedOwnerRef.current = treeSyncOwner;
     treeLoadedSinceSyncRef.current = false;
     noteLocalTree(buildId, portableTreeJson, restored);
   }, [
@@ -2228,7 +2235,7 @@ export function GraphScreen({
     noteLocalTree,
     opening,
     portableTreeJson,
-    treeSyncEnabled,
+    treeSyncOwner,
     version,
   ]);
   useEffect(() => () => flushLocalTree(buildId), [buildId, flushLocalTree]);

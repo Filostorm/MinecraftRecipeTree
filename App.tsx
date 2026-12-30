@@ -136,6 +136,10 @@ const LazyFavoritesModal = React.lazy(async () => {
   return {default: module.FavoritesModal};
 });
 
+const LazySyncWorldModal = React.lazy(async () => {
+  const module = await import('./src/sync/SyncWorldModal');
+  return {default: module.SyncWorldModal};
+});
 const LazySignInModal = React.lazy(async () => {
   const module = await import('./src/account/SignInModal');
   return {default: module.SignInModal};
@@ -513,6 +517,8 @@ function Shell({
   const recipeStages = useRecipeStages();
   const account = useUser();
   const treeSync = useTreeSync();
+  const {setPack: setSyncPack} = treeSync;
+  useEffect(() => setSyncPack(data.descriptor), [data.descriptor, setSyncPack]);
   const ui = useUi();
   const {tab, setTab, openGraphTrees, activeGraphTreeId} = ui;
   const activeGraphTree = openGraphTrees.find(tree => tree.id === activeGraphTreeId) ?? null;
@@ -579,7 +585,7 @@ function Shell({
     null,
   );
   const [treeNotice, setTreeNotice] = useState<string | null>(null);
-  const [linkCodeArrived, setLinkCodeArrived] = useState(false);
+  const [showSyncWorld, setShowSyncWorld] = useState(false);
   const syncedTreeOpeningRef = useRef(false);
   const [issueReportKind, setIssueReportKind] = useState<GitHubIssueKind>('bug');
   const [showGraphControls, setShowGraphControls] = useState(false);
@@ -694,16 +700,8 @@ function Shell({
     const code = takeLinkCode();
     if (!code) return;
     treeSync.setLinkCodeDraft(code);
-    setLinkCodeArrived(true);
+    setShowSyncWorld(true);
   }, [treeSync.setLinkCodeDraft]);
-  useEffect(() => {
-    if (!linkCodeArrived || account.status === 'loading') return;
-    if (account.user) {
-      forgetLinkCode();
-      setLinkCodeArrived(false);
-      setShowAccount(true);
-    } else setShowSignIn(true);
-  }, [account.status, account.user, linkCodeArrived]);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const url = new URL(window.location.href);
@@ -832,6 +830,11 @@ function Shell({
     setShowInfoMenu(false);
     setShowAppMenu(false);
   };
+  const openSyncWorld = () => {
+    lightImpactFeedback();
+    closeHeaderMenus();
+    setShowSyncWorld(true);
+  };
   const openCraftingTreeImport = () => {
     setShowRecipeImport(true);
   };
@@ -941,6 +944,12 @@ function Shell({
       run(stale.id, false, false);
       return;
     }
+    // Another world's trees stay in the list; only the world in use opens one by itself.
+    const background = packChanges.filter(change => change.background && !isOpen(change.id));
+    if (background.length > 0) {
+      treeSync.dismissRemoteChanges(background.map(change => change.id));
+      return;
+    }
     const unopened = packChanges.filter(change => !isOpen(change.id));
     if (unopened.length === 0) return;
     // Only the most recently edited tree opens by itself; the rest stay listed under Account.
@@ -1009,6 +1018,15 @@ function Shell({
             Platform.OS === 'web' ? styles.webInfoMenuPosition : [styles.nativeInfoMenuPosition, {right: nativeMenuRight, width: Math.min(224, width / interfaceZoom - 24)}],
           ]}
           accessibilityRole="menu">
+          <TouchableOpacity
+            {...signalTarget('header.sync-world')}
+            style={[styles.infoMenuItem, Platform.OS !== 'web' && styles.nativeInfoMenuItem]}
+            onPress={openSyncWorld}
+            accessibilityRole="button"
+            accessibilityLabel="Sync world: enter a code from Minecraft">
+            <Text style={styles.infoMenuItemIcon}>⇄</Text>
+            <Text style={styles.infoMenuItemText}>Sync world</Text>
+          </TouchableOpacity>
           {(compactHeader || Platform.OS !== 'web') && (
             <ImportPackLink
               metricsId={Platform.OS === 'web' ? 'header.import-pack' : 'header.import-tree'}
@@ -1142,6 +1160,16 @@ function Shell({
       ]}>
       {compactHeaderNavigation}
       {Platform.OS === 'web' && infoMenu}
+      {Platform.OS === 'web' && !compactHeader && (
+        <TouchableOpacity
+          {...signalTarget('header.sync-world')}
+          style={[styles.headerUtilityButton, styles.recipeStagesHeaderButton]}
+          onPress={openSyncWorld}
+          accessibilityRole="button"
+          accessibilityLabel="Sync world: enter a code from Minecraft">
+          <Text style={styles.recipeStagesHeaderText}>⇄ Sync world</Text>
+        </TouchableOpacity>
+      )}
       {recipeStages.catalog.stages.length > 0 && (
         <TouchableOpacity
           {...signalTarget('header.recipe-stages')}
@@ -1376,6 +1404,7 @@ function Shell({
                   onContentZoomChange={previewContentZoom}
                   onContentZoomComplete={saveContentZoom}
                   onOpenHistory={() => setShowRecipeHistory(true)}
+                  onSyncWorld={openSyncWorld}
                   onOpenDonations={() => setShowDonations(true)}
                 />
               </Suspense>
@@ -1476,6 +1505,17 @@ function Shell({
           />
         </Suspense>
       )}
+      {showSyncWorld && (
+        <Suspense fallback={<DeferredModalFallback label="sync world" />}>
+          <LazySyncWorldModal
+            interfaceZoom={interfaceZoom}
+            onClose={() => {
+              if (Platform.OS === 'web') forgetLinkCode();
+              setShowSyncWorld(false);
+            }}
+          />
+        </Suspense>
+      )}
       {showSignIn && (
         <Suspense fallback={<DeferredModalFallback label="sign in" />}>
           <LazySignInModal
@@ -1483,7 +1523,6 @@ function Shell({
             interfaceZoom={interfaceZoom}
             anchor={signInAnchor}
             onClose={() => {
-              if (Platform.OS === 'web') forgetLinkCode();
               setShowSignIn(false);
             }}
           />
@@ -1495,6 +1534,10 @@ function Shell({
             visible
             interfaceZoom={interfaceZoom}
             onClose={() => setShowAccount(false)}
+            onSyncWorld={() => {
+              setShowAccount(false);
+              openSyncWorld();
+            }}
             onOpenDonations={() => {
               setShowAccount(false);
               setDonationOutcome(null);

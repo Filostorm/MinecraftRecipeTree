@@ -361,18 +361,20 @@ test('deleting the account removes its trees, devices and pending links', async 
 test('the checked-in migration creates the same tables the Worker creates lazily', () => {
   const sql = new DatabaseSync(':memory:');
   sql.exec('CREATE TABLE users (id TEXT PRIMARY KEY NOT NULL)');
-  const migration = readFileSync(new URL('../drizzle/0012_account_sync.sql', import.meta.url), 'utf8');
-  for (const statement of migration.split('--> statement-breakpoint')) sql.exec(statement);
+  for (const file of ['0012_account_sync.sql', '0013_sync_worlds.sql']) {
+    const migration = readFileSync(new URL(`../drizzle/${file}`, import.meta.url), 'utf8');
+    for (const statement of migration.split('--> statement-breakpoint')) sql.exec(statement);
+  }
   const columns = table => sql.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name).sort();
   const {sql: lazy, DB} = database();
   return (async () => {
     const {ensureAccountSyncSchema} = await import('./accountSyncSchema.ts');
     lazy.exec('CREATE TABLE users (id TEXT PRIMARY KEY NOT NULL)');
     await ensureAccountSyncSchema(DB);
-    for (const table of ['account_sync_state', 'account_trees', 'account_records', 'account_devices', 'account_device_links']) {
+    for (const table of ['account_sync_state', 'account_trees', 'account_records', 'account_devices', 'account_device_links', 'sync_worlds', 'account_worlds', 'sync_code_attempts']) {
       assert.deepEqual(columns(table), lazy.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name).sort(), table);
     }
-    const indexes = db => db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'account_%' ORDER BY name").all().map(row => row.name);
+    const indexes = db => db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND (name LIKE 'account_%' OR name LIKE 'sync_%') ORDER BY name").all().map(row => row.name);
     assert.deepEqual(indexes(sql), indexes(lazy));
     sql.close();
     lazy.close();

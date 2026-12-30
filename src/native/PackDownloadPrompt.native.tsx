@@ -11,11 +11,11 @@ export function PackDownloadPrompt({dataset, onComplete}: {dataset: DatasetDescr
   const [status, setStatus] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
   const complete = useRef(onComplete); complete.current = onComplete;
-  const accountId = useRef(account.user?.id); accountId.current = account.user?.id;
+  const accountId = useRef(account.user?.id ?? null); accountId.current = account.user?.id ?? null;
   useEffect(() => () => controller.current?.abort(new Error('The account changed or the viewer closed.')), [account.user?.id]);
   useEffect(() => {
-    const userId = account.user?.id;
-    if (!dataset || !userId || dataset.slug.startsWith('local-') || controller.current) return;
+    const userId = account.user?.id ?? null;
+    if (!dataset || account.status === 'loading' || dataset.slug.startsWith('local-') || controller.current) return;
     try {
       if (listDownloads(userId).some(row => row.descriptor.publicationId === dataset.publicationId && row.descriptor.previewAssetSetId === dataset.previewAssetSetId)) return;
     } catch (error) {
@@ -37,7 +37,7 @@ export function PackDownloadPrompt({dataset, onComplete}: {dataset: DatasetDescr
           }).finally(() => {if (controller.current === request) {controller.current = null; setStatus(null);}});
       }},
     ]);
-  }, [dataset, account.user?.id]);
+  }, [dataset, account.status, account.user?.id]);
   if (!status) return null;
   return <View style={s.banner} accessibilityLiveRegion="polite">
     <ActivityIndicator color={theme.accent}/><Text style={s.text} numberOfLines={1}>{status}</Text>

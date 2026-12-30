@@ -30,6 +30,10 @@ export interface SyncedTreeSummary {
   minecraftVersion: string;
   packName: string | null;
   rootKey: string;
+  /** The world the tree syncs with; absent for an account's own trees. Set by the hub. */
+  worldId?: string;
+  /** Changed in a world that is not in use here, so it must not open by itself. */
+  background?: true;
 }
 
 export type TreeSyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'signed-out';
@@ -84,6 +88,8 @@ export interface TreeSyncEngineOptions {
   request(path: string, init?: RequestInit): Promise<Response>;
   newId(): string;
   onChange(): void;
+  /** What to say when the credential is refused, or no more trees fit. Defaults suit an account. */
+  words?: {refused: string; full: string};
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -382,6 +388,24 @@ export class TreeSyncEngine {
     return treeId in this.stored.pending;
   }
 
+  /** Whether this owner has the tree, or is about to be sent it. */
+  holdsTree(treeId: string): boolean {
+    return (
+      treeId in this.stored.summaries ||
+      treeId in this.stored.pending ||
+      (this.stored.local[treeId]?.revision ?? 0) > 0
+    );
+  }
+
+  holdsBuild(buildId: string): boolean {
+    return this.holdsTree(this.stored.aliases[buildId] ?? buildId);
+  }
+
+  /** Whether the next serialization of this build is content that was just loaded from here. */
+  expectsBuild(buildId: string): boolean {
+    return this.awaitingBaseline.has(this.stored.aliases[buildId] ?? buildId);
+  }
+
   appliedRevision(treeId: string): number {
     return this.stored.local[treeId]?.revision ?? 0;
   }
@@ -601,7 +625,8 @@ export class TreeSyncEngine {
       if (this.disposed) return;
       this.status = 'idle';
       this.message = this.atLimit
-        ? 'Your account is at its tree limit. Delete a synced tree to save new ones.'
+        ? this.options.words?.full ??
+          'Your account is at its tree limit. Delete a synced tree to save new ones.'
         : this.hasOversizedTree
           ? 'A tree with more than 2,048 recipes is too large to sync. It stays on this device.'
           : null;
@@ -613,7 +638,7 @@ export class TreeSyncEngine {
       this.status = refused ? 'error' : 'offline';
       this.message = refused
         ? error.status === 401
-          ? 'Sign in again to keep syncing trees.'
+          ? this.options.words?.refused ?? 'Sign in again to keep syncing trees.'
           : error.message
         : 'Offline. Trees will sync when the connection returns.';
       console.warn('Tree sync did not complete.', error);
@@ -747,6 +772,17 @@ export class TreeSyncEngine {
       // Deleted here, edited elsewhere: the edit wins and the tree comes back with the next pull.
       delete this.stored.pending[id];
       delete this.stored.local[id];
+      return;
+    }
+    // The same tree reached this owner twice, as when an account's trees join a world: one copy.
+    if (
+      !currentDeleted &&
+      typeof current?.revision === 'number' &&
+      isRecord(current.document) &&
+      portableTreeFingerprint(current.document) === sent.fingerprint
+    ) {
+      this.stored.local[id] = {revision: current.revision, baseline: sent.fingerprint};
+      if (unchangedSinceSend) delete this.stored.pending[id];
       return;
     }
     // Edited here and changed elsewhere. Neither side is discarded: this device's version moves

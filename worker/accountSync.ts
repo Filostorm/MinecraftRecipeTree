@@ -3,8 +3,6 @@ import {
   type DatasetRuntime,
   methodNotAllowed,
   noStoreJson,
-  readBoundedBody,
-  sha256Hex,
 } from './datasetRuntime.ts';
 import {ensureAccountSyncSchema} from './accountSyncSchema.ts';
 import {currentUser, ensureUserAccountSchema} from './userAccounts.ts';
@@ -14,6 +12,21 @@ import {
   pullRecords,
   pushRecords,
 } from './accountRecords.ts';
+import {
+  MAX_SMALL_BODY_BYTES,
+  RequestRefused,
+  boundedText,
+  clientAddress,
+  displayCode,
+  hashText,
+  isRecord,
+  normalizeCode,
+  randomCode,
+  randomSecret,
+  readJsonBody,
+  tooManyRequests,
+} from './syncRequests.ts';
+import {handleSyncWorlds, worldStorageLeft} from './syncWorlds.ts';
 
 export const ACCOUNT_SYNC_ROUTE_PREFIX = '/api/sync/';
 /** The short address the mod shows; the app itself reads the code from `/?link=`. */
@@ -30,6 +43,8 @@ export function accountLinkRedirect(url: URL): Response {
   });
 }
 export const DEVICE_TOKEN_PREFIX = 'mrtd_';
+/** A browser or phone that joined a world by its code; it says which kind of viewer it is. */
+export const VIEWER_TOKEN_PREFIX = 'mrtv_';
 
 /** Matches the portable `.mrtree.json` limit so any shareable tree can also be synced. */
 export const MAX_SYNC_TREE_BYTES = 1_048_576;
@@ -40,7 +55,6 @@ export const MAX_SYNC_DEVICES_PER_ACCOUNT = 10;
 // Free-tier D1 Workers allow 50 queries per invocation. A full push batch spends at most three
 // per change (revision bump, guarded write, conflict read) on top of authentication.
 const MAX_PUSH_BODY_BYTES = 4 * 1_048_576 + 64 * 1024;
-const MAX_SMALL_BODY_BYTES = 4 * 1024;
 const PULL_PAGE_TREES = 25;
 const PULL_SUMMARY_PAGE_TREES = 100;
 const PULL_PAGE_BYTES = 2 * 1_048_576;
@@ -53,18 +67,17 @@ const TOMBSTONE_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 
 const TREE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const DEVICE_ID_PATTERN = TREE_ID_PATTERN;
-const DEVICE_TOKEN_PATTERN = /^Bearer (mrtd_[A-Za-z0-9_-]{43})$/u;
+const DEVICE_TOKEN_PATTERN = /^Bearer (mrt[dv]_[A-Za-z0-9_-]{43})$/u;
 const DEVICE_CODE_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
-/** No vowels (no accidental words) and no characters that read alike in the Minecraft font. */
-const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ23456789';
 const USER_CODE_LENGTH = 8;
-const UNSAFE_TEXT_PATTERN = /[\u0000-\u001f\u007f-\u009f؜​-‏‪-‮⁠-⁩﻿]/u;
-const SESSION_SOURCES = new Set(['web', 'ios', 'android']);
+const VIEWER_SOURCES = new Set(['web', 'ios', 'android']);
 
 interface SyncCaller {
   userId: string;
   displayName: string;
   via: 'session' | 'device';
+  /** The website or the app rather than a game: an account session, or a viewer's own token. */
+  viewer: boolean;
 }
 
 interface TreeRow {
@@ -86,27 +99,6 @@ interface TreeChange {
   rootKey: string;
 }
 
-class RequestRefused extends Error {
-  readonly status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-function boundedText(value: unknown, maximum: number): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= maximum &&
-    !UNSAFE_TEXT_PATTERN.test(value)
-  );
-}
-
 function requestOriginAllowed(request: Request, url: URL): boolean {
   const origin = request.headers.get('origin');
   if (!origin) return false;
@@ -117,57 +109,8 @@ function requestOriginAllowed(request: Request, url: URL): boolean {
   }
 }
 
-function base64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '');
-}
-
-function randomSecret(): string {
-  return base64Url(crypto.getRandomValues(new Uint8Array(32)));
-}
-
-function randomUserCode(): string {
-  // Rejection sampling keeps every alphabet character equally likely.
-  const limit = 256 - (256 % USER_CODE_ALPHABET.length);
-  let code = '';
-  while (code.length < USER_CODE_LENGTH) {
-    for (const byte of crypto.getRandomValues(new Uint8Array(USER_CODE_LENGTH * 2))) {
-      if (byte >= limit) continue;
-      code += USER_CODE_ALPHABET[byte % USER_CODE_ALPHABET.length];
-      if (code.length === USER_CODE_LENGTH) break;
-    }
-  }
-  return code;
-}
-
 export function normalizeUserCode(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > 32) return null;
-  const code = value.toUpperCase().replace(/[\s-]/gu, '');
-  if (code.length !== USER_CODE_LENGTH) return null;
-  return [...code].every(character => USER_CODE_ALPHABET.includes(character)) ? code : null;
-}
-
-function displayUserCode(code: string): string {
-  return `${code.slice(0, 4)}-${code.slice(4)}`;
-}
-
-function hashText(value: string): Promise<string> {
-  return sha256Hex(new TextEncoder().encode(value));
-}
-
-async function readJsonBody(request: Request, maximumBytes: number): Promise<unknown> {
-  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
-    throw new RequestRefused('A JSON request body is required.', 415);
-  }
-  if (!request.body) throw new RequestRefused('A JSON request body is required.', 400);
-  const bytes = await readBoundedBody(request, maximumBytes);
-  if (!bytes) throw new RequestRefused('The request body is too large.', 413);
-  try {
-    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)) as unknown;
-  } catch {
-    throw new RequestRefused('The request body is not valid UTF-8 JSON.', 400);
-  }
+  return normalizeCode(value, USER_CODE_LENGTH);
 }
 
 /**
@@ -232,7 +175,7 @@ async function syncCaller(
   const deviceToken = DEVICE_TOKEN_PATTERN.exec(request.headers.get('authorization') ?? '')?.[1];
   if (!deviceToken) {
     const user = await currentUser(request, runtime);
-    return user ? {userId: user.id, displayName: user.displayName, via: 'session'} : null;
+    return user ? {userId: user.id, displayName: user.displayName, via: 'session', viewer: true} : null;
   }
   const row = await db
     .prepare(
@@ -251,7 +194,12 @@ async function syncCaller(
       .run();
     if (!touched.success) console.warn('A sync device last-use time could not be saved.');
   }
-  return {userId: row.user_id, displayName: row.display_name, via: 'device'};
+  return {
+    userId: row.user_id,
+    displayName: row.display_name,
+    via: 'device',
+    viewer: deviceToken.startsWith(VIEWER_TOKEN_PREFIX),
+  };
 }
 
 interface TreeSummaryRow {
@@ -494,6 +442,15 @@ async function writeChange(
   return {status: 'saved', revision};
 }
 
+function changeSource(caller: SyncCaller, body: unknown): string {
+  if (!caller.viewer) return 'minecraft';
+  const requested = isRecord(body) ? body.source : undefined;
+  if (typeof requested !== 'string' || !VIEWER_SOURCES.has(requested)) {
+    throw new RequestRefused('Unknown sync source.', 400);
+  }
+  return requested;
+}
+
 async function pushTrees(
   request: Request,
   caller: SyncCaller,
@@ -501,14 +458,7 @@ async function pushTrees(
 ): Promise<Response> {
   const body = await readJsonBody(request, MAX_PUSH_BODY_BYTES);
   const changes = requireChanges(body);
-  let source = 'minecraft';
-  if (caller.via === 'session') {
-    const requested = isRecord(body) ? body.source : undefined;
-    if (typeof requested !== 'string' || !SESSION_SOURCES.has(requested)) {
-      return noStoreJson({error: 'Unknown sync source.'}, 400);
-    }
-    source = requested;
-  }
+  const source = changeSource(caller, body);
   const now = Date.now();
   let liveTrees = 0;
   if (changes.some(change => change.baseRevision === 0)) {
@@ -518,12 +468,16 @@ async function pushTrees(
       .first<{count: number}>();
     liveTrees = counted?.count ?? 0;
   }
+  // Anyone can make a world without an account, so what one world may store is bounded.
+  let bytesLeft = caller.via === 'device' ? await worldStorageLeft(db, caller.userId) : Infinity;
   const results: unknown[] = [];
   for (const change of changes) {
-    if (change.baseRevision === 0 && liveTrees >= MAX_SYNC_TREES_PER_ACCOUNT) {
+    const bytes = change.document === null ? 0 : change.document.length;
+    if ((change.baseRevision === 0 && liveTrees >= MAX_SYNC_TREES_PER_ACCOUNT) || bytes > bytesLeft) {
       results.push({id: change.id, status: 'limit'});
       continue;
     }
+    bytesLeft -= bytes;
     const outcome = await writeChange(db, caller, source, change, now);
     if (outcome.status === 'saved') {
       if (change.baseRevision === 0) liveTrees += 1;
@@ -562,13 +516,6 @@ async function pushTrees(
   return noStoreJson({results});
 }
 
-function clientAddress(request: Request, url: URL): string | null {
-  const connectingIp = request.headers.get('cf-connecting-ip')?.trim();
-  if (connectingIp) return connectingIp;
-  if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return 'local-development';
-  return null;
-}
-
 async function startLink(request: Request, db: D1Database, url: URL): Promise<Response> {
   const body = await readJsonBody(request, MAX_SMALL_BODY_BYTES);
   if (!isRecord(body) || !boundedText(body.deviceName, 80)) {
@@ -594,20 +541,12 @@ async function startLink(request: Request, db: D1Database, url: URL): Promise<Re
     .bind(clientHash, now - LINK_RATE_LIMIT_WINDOW_MS)
     .first<{count: number}>();
   if ((recent?.count ?? 0) >= LINK_RATE_LIMIT_MAX_STARTS) {
-    return new Response(`${JSON.stringify({error: 'Too many link requests. Try again later.'})}\n`, {
-      status: 429,
-      headers: {
-        'Cache-Control': 'no-store',
-        'Content-Type': 'application/json; charset=utf-8',
-        'Retry-After': String(Math.ceil(LINK_RATE_LIMIT_WINDOW_MS / 1000)),
-        'X-Content-Type-Options': 'nosniff',
-      },
-    });
+    return tooManyRequests('Too many link requests. Try again later.', LINK_RATE_LIMIT_WINDOW_MS);
   }
   const deviceCode = randomSecret();
   const deviceCodeHash = await hashText(deviceCode);
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const userCode = randomUserCode();
+    const userCode = randomCode(USER_CODE_LENGTH);
     const inserted = await db
       .prepare(
         `INSERT INTO account_device_links
@@ -619,7 +558,7 @@ async function startLink(request: Request, db: D1Database, url: URL): Promise<Re
       .run();
     if (!inserted.success) throw new Error('A sync link request could not be saved.');
     if ((inserted.meta?.changes ?? 0) !== 1) continue;
-    const display = displayUserCode(userCode);
+    const display = displayCode(userCode);
     return noStoreJson({
       deviceCode,
       userCode: display,
@@ -773,6 +712,14 @@ export async function handleAccountSync(
     await ensureUserAccountSchema(db);
     await ensureAccountSyncSchema(db);
 
+    if (route === 'worlds' || route.startsWith('worlds/')) {
+      const session = await syncCaller(request, runtime, db);
+      if (session?.via === 'session' && request.method !== 'GET' && !requestOriginAllowed(request, url)) {
+        return CROSS_ORIGIN();
+      }
+      return await handleSyncWorlds(request, db, url, route.slice('worlds'.length), session);
+    }
+
     // The two device-side link steps carry no account credential by design.
     if (route === 'link/start') {
       if (request.method !== 'POST') return methodNotAllowed('POST');
@@ -804,15 +751,7 @@ export async function handleAccountSync(
       if (request.method === 'GET') return await pullRecords(caller, db, url);
       if (caller.via === 'session' && !requestOriginAllowed(request, url)) return CROSS_ORIGIN();
       const body = await readJsonBody(request, MAX_RECORDS_BODY_BYTES);
-      let source = 'minecraft';
-      if (caller.via === 'session') {
-        const requested = isRecord(body) ? body.source : undefined;
-        if (typeof requested !== 'string' || !SESSION_SOURCES.has(requested)) {
-          return noStoreJson({error: 'Unknown sync source.'}, 400);
-        }
-        source = requested;
-      }
-      return await pushRecords(body, caller, source, db);
+      return await pushRecords(body, caller, changeSource(caller, body), db);
     }
 
     if (route.startsWith('trees/')) {

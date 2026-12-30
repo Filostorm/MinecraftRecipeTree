@@ -97,7 +97,7 @@
     "test:cold-dataset": "node --test scripts/benchmark-cold-dataset.test.mjs",
     "test:migration": "node --test worker/migration.test.mjs",
     "test:graph": "node --test \"src/graph/*.test.mjs\"",
-    "test:sync": "node --test worker/accountSync.test.mjs src/sync/treeSyncEngine.test.mjs src/sync/recordSyncEngine.test.mjs src/sync/treePacks.test.mjs src/sync/linkCodeArrival.test.mjs src/graph/portableTreeSync.test.mjs",
+    "test:sync": "node --test worker/accountSync.test.mjs worker/syncWorlds.test.mjs src/sync/syncWorlds.test.mjs src/sync/treeSyncEngine.test.mjs src/sync/recordSyncEngine.test.mjs src/sync/treePacks.test.mjs src/sync/linkCodeArrival.test.mjs src/graph/portableTreeSync.test.mjs",
     "test:accounts": "node --test src/account/authRedirect.test.mjs src/account/googleSignIn.test.mjs src/account/userCredentials.test.mjs src/account/userIdentity.test.mjs src/ui/themePreference.test.mjs worker/userAccounts.test.mjs worker/signIn.test.mjs worker/recipeFavorites.test.mjs worker/donations.test.mjs",
     "test:donations": "node --test worker/donations.test.mjs src/data/donations.test.mjs",
     "test:archive-streaming": "node --test src/data/fflateStreaming.test.mjs",

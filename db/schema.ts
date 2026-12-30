@@ -299,3 +299,47 @@ export const accountDeviceLinks = sqliteTable(
     index('account_device_links_rate_limit_idx').on(table.clientHash, table.createdAt),
   ],
 );
+
+/**
+ * A set of trees shared by its code instead of an account. Its trees, choices and devices use the
+ * account tables under a `users` row of their own (provider 'world').
+ */
+export const syncWorlds = sqliteTable(
+  'sync_worlds',
+  {
+    id: text('id').primaryKey().references(() => users.id, {onDelete: 'cascade'}),
+    code: text('code').notNull(),
+    minecraftVersion: text('minecraft_version').notNull(),
+    packName: text('pack_name').notNull(),
+    /** Null when the code covers every world of the pack. */
+    worldName: text('world_name'),
+    createdAt: integer('created_at').notNull(),
+  },
+  table => [uniqueIndex('sync_worlds_code_idx').on(table.code)],
+);
+
+/** Worlds an account remembers, so their codes reach every device signed in to it. */
+export const accountWorlds = sqliteTable(
+  'account_worlds',
+  {
+    userId: text('user_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+    worldId: text('world_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+    addedAt: integer('added_at').notNull(),
+  },
+  table => [
+    primaryKey({columns: [table.userId, table.worldId]}),
+    index('account_worlds_world_idx').on(table.worldId),
+  ],
+);
+
+/** Recent new codes and wrong guesses per hashed client address, kept for the rate-limit window. */
+export const syncCodeAttempts = sqliteTable(
+  'sync_code_attempts',
+  {
+    id: text('id').primaryKey(),
+    clientHash: text('client_hash').notNull(),
+    kind: text('kind').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  table => [index('sync_code_attempts_client_idx').on(table.clientHash, table.kind, table.createdAt)],
+);
