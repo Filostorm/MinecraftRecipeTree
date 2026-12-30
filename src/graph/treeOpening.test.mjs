@@ -64,10 +64,14 @@ const shared = () =>
       buildPortableTree(
         saved,
         {slug: 'test', displayName: 'Test', minecraftVersion: '1.20.1', packVersion: '1'},
-        new Map(Object.entries(recipes).map(([place, {id}]) => [
-          place,
-          `${categories[place[0]].id}|${id}`,
-        ])),
+        new Map(
+          saved.selections
+            .filter(({source}) => source.kind === 'recipe')
+            .map(({source}) => [
+              source,
+              {recipeKey: `${categories[source.ref[0]].id}|${recipes[source.ref.join(':')].id}`},
+            ]),
+        ),
       ),
     ),
   );

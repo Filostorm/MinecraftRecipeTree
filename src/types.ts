@@ -191,6 +191,16 @@ export type RetainedIngredient =
       uses: number;
     };
 
+/** A page of items that contain an aspect, any one of which is enough. */
+export interface AspectPage {
+  /** The page as it was exported, which is what its name is made from. */
+  in: SlotEntry[][];
+  cat: SlotEntry[][];
+  out: SlotEntry[][];
+  /** How much of the aspect one of each item gives, starting with the most. */
+  yields: Readonly<Record<string, number>>;
+}
+
 export interface Recipe {
   /** Present when the export of this recipe failed; image/slots missing. */
   err?: boolean;
@@ -212,6 +222,8 @@ export interface Recipe {
   /** Input slots; each slot lists its variants (tag ingredients have many) */
   in?: SlotEntry[][];
   out?: SlotEntry[][];
+  /** Set while loading; `in` and `out` then describe the item in use and what it gives. */
+  aspectPage?: AspectPage;
   /** Catalyst slots (shown but not consumed) */
   cat?: SlotEntry[][];
   /**

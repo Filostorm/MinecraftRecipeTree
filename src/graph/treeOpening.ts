@@ -1,3 +1,4 @@
+import {isAspectSource} from '../data/aspectSources.ts';
 import type {Category, Recipe, RecipeRef} from '../types';
 import {copyRecipeExpansion} from './expansionOwnership.ts';
 import type {GraphSession, StoredGraphSource} from './graphSession';
@@ -73,7 +74,7 @@ export async function prepareTree(
   }
 
   const {tree} = opened;
-  const {refs, recipes, unreachableCount} = await findSharedTreeRecipes(
+  const {refs, recipes, selections, unreachableCount} = await findSharedTreeRecipes(
     tree.selections,
     pack,
     onProgress,
@@ -82,7 +83,8 @@ export async function prepareTree(
     if (selection.source.kind !== 'recipe') return selection.source;
     const ref = refs.get(selection);
     if (!ref) throw new Error('This recipe was not found in the selected pack.');
-    return {...selection.source, ref};
+    const named = selections.get(selection);
+    return {...selection.source, ref, ...(named ? {ingredientSelections: named} : {})};
   };
   return {
     unreachableCount,
@@ -102,6 +104,14 @@ function buildTree<Selection extends OpenedSelection>(
   context: RecipeTreeContext,
 ): BuiltTree {
   root.productionPlan = tree.productionPlan ? {...tree.productionPlan} : undefined;
+  const stepsBelow = new Map<string, Selection[]>();
+  for (const selection of tree.selections) {
+    if (selection.path.length === 0) continue;
+    const place = selection.path.slice(0, -1).join('.');
+    const siblings = stepsBelow.get(place);
+    if (siblings) siblings.push(selection);
+    else stepsBelow.set(place, [selection]);
+  }
   const {restored, skipped} = rebuildTree(root, tree.selections, (node, selection) => {
     const source = sourceOf(selection);
     if (source.kind !== 'recipe') {
@@ -112,7 +122,16 @@ function buildTree<Selection extends OpenedSelection>(
       node.deferredRecipeExpansion = copyRecipeExpansion(source);
     } else {
       const recipe = recipes.get(recipeRefKey(source.ref));
-      const refusal = attachRecipe(node, source, recipe, context);
+      const used =
+        context.direction === 'inputs' && recipe?.aspectPage
+          ? aspectSourceInTree(recipe, stepsBelow.get(selection.path.join('.')) ?? [])
+          : undefined;
+      const refusal = attachRecipe(
+        node,
+        used === undefined ? source : {...source, ingredientSelections: {[used]: used}},
+        recipe,
+        context,
+      );
       if (refusal) throw new Error(REFUSAL_MESSAGES[refusal]);
     }
   });
@@ -120,6 +139,18 @@ function buildTree<Selection extends OpenedSelection>(
     restoredCount: restored.length,
     lostBranches: lostBranches(tree.selections, skipped),
   };
+}
+
+/**
+ * The item a saved tree takes an aspect from. Trees from when every item of the page was thought to
+ * be needed can go on from several of them; the first that is worked out there stays.
+ */
+function aspectSourceInTree(
+  recipe: Recipe,
+  stepsBelow: readonly OpenedSelection[],
+): string | undefined {
+  const sources = stepsBelow.filter(({itemKey}) => isAspectSource(recipe, itemKey));
+  return (sources.find(({deferred}) => !deferred) ?? sources[0])?.itemKey;
 }
 
 function lostBranches<Selection extends OpenedSelection>(

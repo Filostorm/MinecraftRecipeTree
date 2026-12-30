@@ -1,3 +1,4 @@
+import {aspectSourceSelection, isAspectSource, withAspectSource} from '../data/aspectSources.ts';
 import {applyIngredientSelections} from '../data/ingredientAlternativeSelection.ts';
 import {recipeDisplayTitle} from '../data/recipeTitles.ts';
 import {
@@ -30,6 +31,14 @@ export interface RecipeTreeContext {
  */
 export type RecipeRefusal = 'unavailable' | 'hidden' | 'unrelated';
 
+/** The start of a tree counts one run of its recipe, however much that makes. */
+export function matchRootToRecipe(root: ItemTreeNode, recipe: Recipe): void {
+  const made = slotSummary(recipe.out).find(
+    ({key, alternatives}) => key === root.key || alternatives.includes(root.key),
+  );
+  if (made) root.amount = made.amount;
+}
+
 /** Give an item a recipe that is already loaded, with one child for each thing it involves. */
 export function attachRecipe(
   node: ItemTreeNode,
@@ -49,7 +58,10 @@ export function attachRecipe(
     });
     return 'unavailable';
   }
-  const recipe = applyIngredientSelections(exportedRecipe, ingredientSelections);
+  const recipe =
+    direction === 'outputs' && isAspectSource(exportedRecipe, node.key)
+      ? withAspectSource(exportedRecipe, node.key)
+      : applyIngredientSelections(exportedRecipe, ingredientSelections);
   if (isRedundantFluidContainerRecipe(recipe, itemsByKey)) {
     console.info('A redundant fluid-container recipe was excluded from the graph.', {
       itemKey: node.key,
@@ -87,7 +99,10 @@ export function attachRecipe(
   }
 
   const ancestors = [...node.ancestors, node.key];
-  const selections = Object.entries(ingredientSelections ?? {});
+  const chosen = recipe.aspectPage
+    ? aspectSourceSelection(recipe, ingredientSelections)
+    : ingredientSelections;
+  const selections = Object.entries(chosen ?? {});
   node.collapsedSource = undefined;
   node.source = {
     id: `${node.id}.s`,
@@ -97,7 +112,7 @@ export function attachRecipe(
     dir: category.dir,
     catTitle: recipeDisplayTitle(category.title, exportedRecipe),
     direction,
-    ingredientSelections: selections.length > 0 ? {...ingredientSelections} : undefined,
+    ingredientSelections: selections.length > 0 ? {...chosen} : undefined,
     allowFluidTransfer: allowFluidTransfer || undefined,
     inputs: recipeChildrenForDirection(recipe, direction).map((child, index) =>
       childNode(node, ref, child, index, ancestors, selections, context),

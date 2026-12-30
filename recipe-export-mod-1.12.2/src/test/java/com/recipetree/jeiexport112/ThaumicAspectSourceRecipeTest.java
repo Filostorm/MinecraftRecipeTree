@@ -62,6 +62,24 @@ public final class ThaumicAspectSourceRecipeTest {
         assertEquals(2, page.getSelectableAspectSources().size());
     }
 
+    /** The website writes this name; aspectTrees.test.mjs checks the same one over there. */
+    @Test
+    public void resolvesTheNameTheWebsiteWritesForASelectedSource() {
+        RecipeTreeViewerBridge.Ingredient second = ingredient("item|example:second", "Second", 142);
+        RecipeTreeViewerBridge.Recipe page = page(
+                ingredient("item|example:first", "First", 500), second,
+                ingredient("aspect|metallum", "Metallum", 1));
+
+        RecipeTreeViewerBridge.Recipe resolved = page.resolveAspectSource(
+                "THAUMCRAFT_ASPECT_FROM_ITEMSTACK|semantic-v1:"
+                        + "6529756e3e0f558d9da0606948529412845ef7ed5b2f1f74d1a2e8a64ba51927");
+
+        assertNotNull(resolved);
+        assertEquals("item|example:second",
+                resolved.getInputs().get(0).getAlternatives().get(0).getKey());
+        assertEquals(page.selectAspectSource(second).getKey(), resolved.getKey());
+    }
+
     @Test
     public void selectingOneSourceAddsItsOtherAspectsAsByproducts() {
         RecipeTreeViewerBridge.Ingredient source =
