@@ -1299,6 +1299,7 @@ function Shell({
                           buildId={tree.buildId}
                           rootKey={tree.rootKey}
                           recipeRef={tree.recipeRef}
+                          recipeSelections={tree.ingredientSelections}
                           direction={tree.direction}
                           isActive={tree.id === activeGraphTreeId}
                           openTreeCount={openGraphTrees.length}

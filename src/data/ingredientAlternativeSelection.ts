@@ -1,3 +1,4 @@
+import {aspectSourceSelection, withAspectSource} from './aspectSources.ts';
 import type {SlotSummary} from './slotSummary.ts';
 import type {Recipe, SlotEntry} from '../types.ts';
 
@@ -61,6 +62,8 @@ export function applyIngredientSelections(
   selections: IngredientSelections | undefined,
 ): Recipe {
   if (!selections || Object.keys(selections).length === 0) return recipe;
+  const aspectSource = aspectSourceSelection(recipe, selections);
+  if (aspectSource) return withAspectSource(recipe, Object.values(aspectSource)[0]);
   const matchedSelectionKeys = new Set<string>();
   const inputs = recipe.in?.map(slot =>
     reorderSelectedAlternative(slot, selections, matchedSelectionKeys),

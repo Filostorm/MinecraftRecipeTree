@@ -1,4 +1,5 @@
 import type {CatalogItem, Category, Recipe, RecipeRef, ShardedJsonDescriptor} from '../types.ts';
+import {applyAspectSources} from './aspectSources.ts';
 import {BoundedPromiseCache} from './boundedPromiseCache.ts';
 import {applyCompressorAmounts} from './compressorAmounts.ts';
 import {GTNH_STRUCTURED_DATA_ONLY_POLICY} from './datasetAttribution.ts';
@@ -301,18 +302,21 @@ export function createRecipeLoader({
       loadExportedRecipe(ref, category),
       previews ? loadPreview(ref, category) : null,
     ]);
-    const recipe = promoteReturnedRecipeIngredients(
-      reconstructLegacyReplaceableInputs(
-        applyCompressorAmounts(
-          applyRecipeStageMetadata(exported, descriptor),
+    const recipe = applyAspectSources(
+      promoteReturnedRecipeIngredients(
+        reconstructLegacyReplaceableInputs(
+          applyCompressorAmounts(
+            applyRecipeStageMetadata(exported, descriptor),
+            category,
+            ref[1],
+            descriptor,
+          ),
           category,
-          ref[1],
-          descriptor,
+          descriptor.minecraftVersion,
+          itemsByKey,
         ),
-        category,
-        descriptor.minecraftVersion,
-        itemsByKey,
       ),
+      category,
     );
     if (!previews) return recipe;
     if (recipe.img) {

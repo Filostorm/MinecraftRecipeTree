@@ -1,3 +1,4 @@
+import {isAspectSource} from '../data/aspectSources.ts';
 import type {StoredGraphSelection} from './graphSession';
 import {isRecursiveItemNode} from './model.ts';
 import type {ItemTreeNode} from './model.ts';
@@ -78,5 +79,8 @@ function childForSelection(parent: ItemTreeNode, selection: TreeSelection): Item
   // Positions move when a recipe stops listing an input it never consumed.
   const matches = children.filter(candidate => candidate.key === selection.itemKey);
   if (matches.length === 1) return matches[0];
+  if (isAspectSource(parent.source?.recipe, selection.itemKey)) {
+    throw new Error('One item is enough for an aspect, and this tree now uses another one.');
+  }
   throw new Error('The recipe above it no longer has one clear place for this item.');
 }

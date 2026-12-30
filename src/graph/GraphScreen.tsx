@@ -16,9 +16,11 @@ import {NodeActionMenu} from './NodeActionMenu';
 import {useCatalystItems} from './catalystItems';
 import {PickerGroupProgress, PickerModal} from '../components/PickerModal';
 import {slotSummary} from '../data/slotSummary';
+import {usedAspectSource} from '../data/aspectSources';
 import {
   applyIngredientSelections,
   selectSlotAlternative,
+  type IngredientSelections,
 } from '../data/ingredientAlternativeSelection';
 import {signalTarget, useSignalSurface} from '../analytics/signal';
 import {recipeImagePath, useData} from '../data/DataContext';
@@ -117,7 +119,7 @@ import {LostBranchesModal} from './LostBranchesModal';
 import {TreeNotice, TreeNotices} from './TreeNotices';
 import {TreeOpeningCard} from './TreeOpeningCard';
 import type {BuiltTree, PreparedTree, TreeOpeningPack, TreeToOpen} from './treeOpening';
-import {attachDrop, attachRecipe, type RecipeTreeContext} from './recipeExpansion';
+import {attachDrop, attachRecipe, matchRootToRecipe, type RecipeTreeContext} from './recipeExpansion';
 import {
   choiceMatchesPreference,
   preferredSourceFromChoice,
@@ -230,6 +232,7 @@ export function GraphScreen({
   buildId,
   rootKey: graphRootKey,
   recipeRef: graphRecipeRef,
+  recipeSelections: graphRecipeSelections,
   direction: graphDirection,
   isActive = true,
   openTreeCount = 1,
@@ -253,6 +256,8 @@ export function GraphScreen({
   buildId: string;
   rootKey: string;
   recipeRef: RecipeRef | null;
+  /** The ingredients to start that recipe with, where it leaves a choice. */
+  recipeSelections?: IngredientSelections;
   direction: GraphDirection;
   /** Whether this is the currently focused tree among possibly several open side by side. */
   isActive?: boolean;
@@ -1695,6 +1700,7 @@ export function GraphScreen({
         };
         parent.ingredientSelections = selections;
         parent.recipe = applyIngredientSelections(parent.recipe, selections);
+        if (parent === (root.source ?? root.collapsedSource)) matchRootToRecipe(root, parent.recipe);
       }
       node.key = selectedKey;
       const spec = parent?.recipe
@@ -1732,6 +1738,11 @@ export function GraphScreen({
       }
       setOpening(null);
       needsFitRef.current = true;
+      // A branch that was left out may have been where a recipe was open for several places. One
+      // that could not be fetched stays as it is, so that the tree can still find it another time.
+      if (built.lostBranches.length > 0 && prepared.unreachableCount === 0) {
+        reopenOrphanedRecipesRef.current();
+      }
       bump();
     },
     [bump, recipeTreeContext, root],
@@ -1744,7 +1755,12 @@ export function GraphScreen({
     }
     const budget = budgetFor(root);
     if (graphRecipeRef) {
-      const requested: SourceChoice = {t: 'recipe', ref: graphRecipeRef, allowFluidTransfer: true};
+      const requested: SourceChoice = {
+        t: 'recipe',
+        ref: graphRecipeRef,
+        allowFluidTransfer: true,
+        ...(graphRecipeSelections ? {ingredientSelections: graphRecipeSelections} : {}),
+      };
       if (graphDirection === 'inputs') setPreferredSource(graphRootKey, requested);
       applyChoice(root, requested, {budget});
       return;
@@ -3840,7 +3856,12 @@ export function GraphScreen({
                 return;
               }
               setPicker(null);
-              openRecipeInGraph(usageStart.rootKey, choice.ref, usageStart.direction);
+              openRecipeInGraph(
+                usageStart.rootKey,
+                choice.ref,
+                usageStart.direction,
+                usedAspectSource(data.categories[choice.ref[0]], p.target.key),
+              );
               return;
             }
             setPicker(null);

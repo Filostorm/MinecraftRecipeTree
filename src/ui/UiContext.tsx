@@ -2,6 +2,7 @@ import {newTreeId} from '../sync/uuid';
 import React, {createContext, useCallback, useContext, useMemo, useRef, useState} from 'react';
 import {Platform} from 'react-native';
 import {RecipeRef} from '../types';
+import type {IngredientSelections} from '../data/ingredientAlternativeSelection';
 import type {GraphDirection} from '../graph/direction';
 
 export type Tab = 'items' | 'graph' | 'resources' | 'mobs' | 'settings';
@@ -13,6 +14,8 @@ export interface OpenGraphTree {
   rootKey: string;
   /** Exact recipe requested from an item-detail recipe card, for this tree only. */
   recipeRef: RecipeRef | null;
+  /** The ingredients to start that recipe with, where it leaves a choice. */
+  ingredientSelections?: IngredientSelections;
   direction: GraphDirection;
   /** Bumped to give this tree a new screen (e.g. for a direction change) without touching others. */
   requestId: number;
@@ -68,7 +71,12 @@ interface Ui {
   setActiveGraphTree(id: number): void;
   closeGraphTree(id: number): void;
   /** Opens a new tree (appended after the active one) without replacing what's already open. */
-  openRecipeInGraph(key: string, ref: RecipeRef, direction?: GraphDirection): void;
+  openRecipeInGraph(
+    key: string,
+    ref: RecipeRef,
+    direction?: GraphDirection,
+    ingredientSelections?: IngredientSelections,
+  ): void;
   /** Hydrates a saved graph as the one open tree, without changing the user's active workspace tab. */
   restoreGraph(key: string, direction: GraphDirection, buildId?: string): number;
   /** Starts a tree over in another direction, from `recipeRef` if given. */
@@ -129,13 +137,14 @@ export function UiProvider({children}: {children: React.ReactNode}) {
     key: string,
     ref: RecipeRef,
     direction: GraphDirection = 'inputs',
+    ingredientSelections?: IngredientSelections,
   ) => {
     // Native panes stay mounted behind the bottom tabs. Preserve the current
     // item and its resolved recipe cards so returning to Browse is immediate.
     if (Platform.OS === 'web') setItemStack([]);
     const id = nextGraphTreeIdRef.current;
     nextGraphTreeIdRef.current += 1;
-    const entry: OpenGraphTree = {id, buildId: newBuildId(), rootKey: key, recipeRef: ref, direction, requestId: 0};
+    const entry: OpenGraphTree = {id, buildId: newBuildId(), rootKey: key, recipeRef: ref, ingredientSelections, direction, requestId: 0};
     setOpenGraphTrees(trees => {
       // Balanced left/right: the first tree stays near the middle as later ones alternate onto
       // either edge, rather than every new tree just queuing up on one side.
@@ -172,7 +181,7 @@ export function UiProvider({children}: {children: React.ReactNode}) {
     setOpenGraphTrees(trees =>
       trees.map(tree =>
         tree.id === id
-          ? {...tree, rootKey: key, recipeRef: null, direction, requestId: tree.requestId + 1}
+          ? {...tree, rootKey: key, recipeRef: null, ingredientSelections: undefined, direction, requestId: tree.requestId + 1}
           : tree,
       ),
     );
@@ -196,7 +205,7 @@ export function UiProvider({children}: {children: React.ReactNode}) {
     (id: number, direction: GraphDirection, recipeRef: RecipeRef | null = null) => {
       setOpenGraphTrees(trees =>
         trees.map(tree =>
-          tree.id === id ? {...tree, recipeRef, direction, requestId: tree.requestId + 1} : tree,
+          tree.id === id ? {...tree, recipeRef, ingredientSelections: undefined, direction, requestId: tree.requestId + 1} : tree,
         ),
       );
     },

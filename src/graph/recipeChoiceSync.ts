@@ -7,6 +7,7 @@ import {
   portableRecipeKey,
   portableRecipeNameFitsCategory,
   portableRecipeNames,
+  selectionsInRecipeName,
 } from './portableTree';
 import type {PreferredSource, PreferredSources} from './preferredSources';
 
@@ -73,11 +74,17 @@ export async function resolveChoiceValue(
   for (const [position, [categoryIndex, recipeIndex]] of refs.entries()) {
     const names = await portableRecipeNames(data.categories[categoryIndex].id, recipes[position]);
     if (!names.includes(value.recipeKey)) continue;
+    const selections =
+      (await selectionsInRecipeName(
+        data.categories[categoryIndex].id,
+        recipes[position],
+        value.recipeKey,
+      )) ?? value.ingredientSelections;
     return {
       t: 'recipe',
       ref: [categoryIndex, recipeIndex],
       ...(value.allowFluidTransfer ? {allowFluidTransfer: true as const} : {}),
-      ...(value.ingredientSelections ? {ingredientSelections: {...value.ingredientSelections}} : {}),
+      ...(selections ? {ingredientSelections: {...selections}} : {}),
     };
   }
   return null;

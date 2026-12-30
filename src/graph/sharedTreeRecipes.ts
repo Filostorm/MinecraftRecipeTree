@@ -1,7 +1,9 @@
+import type {IngredientSelections} from '../data/ingredientAlternativeSelection.ts';
 import type {Category, Recipe, RecipeRef} from '../types';
 import {
   portableRecipeNameFitsCategory,
   portableRecipeNames,
+  selectionsInRecipeName,
   type PortableTreeSelection,
 } from './portableTree.ts';
 import {recipeRefKey, type SourceChoice} from './sourceChoice.ts';
@@ -11,6 +13,8 @@ export interface SharedTreeRecipes {
   /** The recipe of this pack that each step means; steps nothing matches are left out. */
   refs: Map<PortableTreeSelection, RecipeRef>;
   recipes: Map<string, Recipe>;
+  /** The choices that are part of the names of some steps. */
+  selections: Map<PortableTreeSelection, IngredientSelections>;
   /** How many recipes could not be fetched and might have matched. */
   unreachableCount: number;
 }
@@ -113,7 +117,15 @@ export async function findSharedTreeRecipes(
       }),
     })),
   );
-  return {refs, recipes, unreachableCount: unreachable.size};
+  const selections = new Map<PortableTreeSelection, IngredientSelections>();
+  for (const [step, ref] of refs) {
+    const recipe = recipes.get(recipeRefKey(ref));
+    if (!recipe?.aspectPage || step.source.kind !== 'recipe') continue;
+    const {id} = categories[ref[0]];
+    const named = await selectionsInRecipeName(id, recipe, step.source.recipeKey);
+    if (named) selections.set(step, named);
+  }
+  return {refs, recipes, selections, unreachableCount: unreachable.size};
 }
 
 async function recipeNames(category: Category | undefined, recipe: Recipe): Promise<string[]> {

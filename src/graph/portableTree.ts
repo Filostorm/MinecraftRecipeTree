@@ -2,7 +2,7 @@ import {inputsAsListedByJei} from '../data/compressorAmounts.ts';
 import type {DatasetDescriptor} from '../data/datasetCatalog.ts';
 import type {IngredientSelections} from '../data/ingredientAlternativeSelection.ts';
 import {samePackName} from '../data/packName.ts';
-import type {Recipe, RecipeRef, SlotEntry} from '../types.ts';
+import type {AspectPage, Recipe, RecipeRef, SlotEntry} from '../types.ts';
 import type {GraphSession, StoredGraphSource} from './graphSession.ts';
 
 export const PORTABLE_TREE_FORMAT = 'minecraft-recipe-tree';
@@ -111,20 +111,56 @@ export async function portableRecipeKey(
   recipe: Recipe,
 ): Promise<string | null> {
   if (recipe.id) return `${categoryId}|${recipe.id}`;
-  if (!recipe.out?.length) return null;
+  const listed = recipe.aspectPage ?? recipe;
+  if (!listed.out?.length) return null;
   const canonical = ['recipe-tree-semantic-v1;'];
   appendIdentityField(canonical, categoryId);
-  appendIdentitySlots(canonical, 'inputs', inputsAsListedByJei(categoryId, recipe));
-  appendIdentitySlots(canonical, 'outputs', recipe.out);
+  appendIdentitySlots(canonical, 'inputs', inputsAsListedByJei(categoryId, listed));
+  appendIdentitySlots(canonical, 'outputs', listed.out);
   return `${categoryId}|semantic-v1:${await sha256Hex(canonical.join(''))}`;
+}
+
+const aspectSourceNames = new WeakMap<AspectPage, Promise<ReadonlyMap<string, string>>>();
+
+/**
+ * The names the game gives each item of an aspect page, with the item. The 1.12 viewer has the
+ * player pick one of them first, and calls the recipe as if that item were alone on the page.
+ */
+function aspectSourcesByName(
+  categoryId: string,
+  page: AspectPage,
+): Promise<ReadonlyMap<string, string>> {
+  let names = aspectSourceNames.get(page);
+  if (!names) {
+    names = Promise.all(
+      [...page.in, ...page.cat].flat().map(async ([key, amount]) => {
+        const alone = {in: [[[key, amount] as SlotEntry]], out: page.out};
+        return [(await portableRecipeKey(categoryId, alone))!, key] as const;
+      }),
+    ).then(entries => new Map(entries));
+    aspectSourceNames.set(page, names);
+  }
+  return names;
+}
+
+/** The choice that is part of the name the game gave a recipe, if it is such a name. */
+export async function selectionsInRecipeName(
+  categoryId: string,
+  recipe: Recipe,
+  name: string,
+): Promise<IngredientSelections | undefined> {
+  if (!recipe.aspectPage) return undefined;
+  const source = (await aspectSourcesByName(categoryId, recipe.aspectPage)).get(name);
+  return source === undefined ? undefined : {[source]: source};
 }
 
 const EMC_CATEGORY = 'projecte:emc_transmutation';
 const EMC_RECIPE_PREFIX = 'projecte:emc/';
 
 /**
- * Every name a shared tree may use for a recipe. There is one, except for ProjectE recipes: the
- * 1.12 viewer synthesized those outside JEI and wrote their exported id without its category.
+ * Every name a shared tree may use for a recipe. There is one, except for ProjectE recipes, which
+ * the 1.12 viewer synthesized outside JEI and wrote without the category of their exported id, and
+ * for aspects, which it names after the item they are taken from.
  */
 export async function portableRecipeNames(categoryId: string, recipe: Recipe): Promise<string[]> {
   const key = await portableRecipeKey(categoryId, recipe);
@@ -132,6 +168,9 @@ export async function portableRecipeNames(categoryId: string, recipe: Recipe): P
     ...(key ? [key] : []),
     ...(categoryId === EMC_CATEGORY && recipe.id?.startsWith(EMC_RECIPE_PREFIX)
       ? [recipe.id]
+      : []),
+    ...(recipe.aspectPage
+      ? (await aspectSourcesByName(categoryId, recipe.aspectPage)).keys()
       : []),
   ];
 }

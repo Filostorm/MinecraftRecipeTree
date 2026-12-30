@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import {useSafeAreaInsets} from '../ui/safeArea';
+import {usedAspectSource, withAspectSource} from '../data/aspectSources';
 import {useData} from '../data/DataContext';
 import {
   AUTOMATED_SHAPED_CATEGORY_ID,
@@ -934,7 +935,11 @@ function RefsList({
             {categoryRefs.length > 0 ? (
               <View style={styles.categoryRecipes}>
                 {categoryRefs.map(([catIdx, recipeIdx], recipePosition) => {
-                  const recipe = recipeForRef([catIdx, recipeIdx]);
+                  const loadedRecipe = recipeForRef([catIdx, recipeIdx]);
+                  const recipe =
+                    loadedRecipe && graphDirection === 'outputs'
+                      ? withAspectSource(loadedRecipe, itemKey)
+                      : loadedRecipe;
                   const usageStart =
                     graphDirection === 'outputs' && recipe
                       ? usageGraphStart(recipe)
@@ -976,6 +981,7 @@ function RefsList({
                                     usageStart?.rootKey ?? itemKey,
                                     [catIdx, recipeIdx],
                                     usageStart?.direction ?? graphDirection,
+                                    usageStart ? usedAspectSource(category, itemKey) : undefined,
                                   )
                               : undefined
                           }
