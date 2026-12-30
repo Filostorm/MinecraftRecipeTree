@@ -82,7 +82,9 @@ server (`worker/syncWorlds.ts`, tables in migration `0013_sync_worlds`).
   the person's other devices. An every-world code also receives the account's trees and choices for
   that pack. Browsing history and settings stay with the account and are never shared by a code.
 - **Limits.** 40 devices per code (the least recently used one is replaced), 60 codes per account,
-  200 trees and 25 MiB per code. Worlds that never held a tree are removed after 30 days.
+  200 trees and 25 MiB per code. A code keeps working
+  for 30 days after its last device disconnects; then it and its trees are removed. So is a code that
+  never held a tree or a choice and went unused for 30 days.
 - **Names sent.** Pack, Minecraft version and the world's display name. A server's address is never sent.
 
 ## Recipe choice and settings sync

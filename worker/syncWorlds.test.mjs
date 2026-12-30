@@ -160,7 +160,7 @@ test('codes joined before signing in are added to the account', async () => {
   assert.deepEqual((await remember({session: true})).body.worlds, [world]);
 });
 
-test('a world is deleted once nobody can reach it, and never while someone can', async () => {
+test('a code still works after its last device leaves, and is cleared once it stays abandoned', async () => {
   const {create, join, push, call, sql} = site();
   const game = (await create()).body;
   const browser = (await join(game.world.code)).body;
@@ -169,6 +169,24 @@ test('a world is deleted once nobody can reach it, and never while someone can',
   assert.equal((await call('trees', {token: game.token})).status, 401);
   assert.equal((await call('trees', {token: browser.token})).body.trees.length, 1);
   await call('worlds/current', {method: 'DELETE', token: browser.token});
+  const phone = (await join(game.world.code)).body;
+  assert.equal((await call('trees', {token: phone.token})).body.trees.length, 1);
+
+  const age = () => sql.prepare("UPDATE users SET created_at = 1, updated_at = 1 WHERE provider = 'world'").run();
+  const worlds = () => sql.prepare('SELECT id FROM sync_worlds').all().map(row => row.id);
+  age();
+  sql.prepare('UPDATE account_devices SET last_used_at = 1').run();
+  await create();
+  assert.ok(worlds().includes(game.world.id), 'a world with a device and a tree is kept however long it rests');
+
+  await call('worlds/current', {method: 'DELETE', token: phone.token});
+  await create();
+  assert.ok(worlds().includes(game.world.id), 'leaving starts the wait');
+  age();
+  sql.prepare('DELETE FROM account_devices').run();
+  await create();
+  assert.equal(worlds().includes(game.world.id), false);
+  sql.prepare("DELETE FROM users WHERE provider = 'world'").run();
   for (const table of ['sync_worlds', 'account_trees', 'account_devices', 'account_sync_state']) {
     assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0, table);
   }

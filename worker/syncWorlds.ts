@@ -38,7 +38,7 @@ const LIMIT_WINDOW_MS = 15 * 60 * 1000;
 // A right code is never counted, so sharing one connection does not lock anyone out.
 const MAX_WRONG_CODES = 10;
 const MAX_NEW_WORLDS = 20;
-const EMPTY_WORLD_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+const UNUSED_WORLD_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const KEY_SEPARATOR = '\u001f';
 const VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/u;
 const WORLD_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -128,18 +128,19 @@ async function insertWorld(
   world: {minecraftVersion: string; packName: string; worldName: string | null},
   now: number,
 ): Promise<WorldRow> {
-  // Worlds nobody ever put anything in would otherwise pile up.
+  // Abandoned worlds, and worlds nobody ever put anything in, would otherwise pile up.
   const cleaned = await db
     .prepare(
       `DELETE FROM users WHERE id IN (
-         SELECT u.id FROM users u WHERE u.provider = 'world' AND u.created_at < ?
-           AND NOT EXISTS (SELECT 1 FROM account_trees t WHERE t.user_id = u.id)
-           AND NOT EXISTS (SELECT 1 FROM account_records r WHERE r.user_id = u.id)
+         SELECT u.id FROM users u WHERE u.provider = 'world' AND u.updated_at < ?1
            AND NOT EXISTS (SELECT 1 FROM account_worlds a WHERE a.world_id = u.id)
-           AND NOT EXISTS (SELECT 1 FROM account_devices d WHERE d.user_id = u.id AND d.last_used_at >= ?)
+           AND NOT EXISTS (SELECT 1 FROM account_devices d WHERE d.user_id = u.id AND (
+             d.last_used_at >= ?1
+             OR EXISTS (SELECT 1 FROM account_trees t WHERE t.user_id = u.id)
+             OR EXISTS (SELECT 1 FROM account_records r WHERE r.user_id = u.id)))
          LIMIT 5)`,
     )
-    .bind(now - EMPTY_WORLD_LIFETIME_MS, now - EMPTY_WORLD_LIFETIME_MS)
+    .bind(now - UNUSED_WORLD_LIFETIME_MS)
     .run();
   if (!cleaned.success) console.warn('Unused sync worlds could not be removed.');
   const id = crypto.randomUUID();
@@ -465,20 +466,16 @@ async function rememberWorlds(request: Request, db: D1Database, userId: string):
   return accountWorlds(db, userId);
 }
 
-/** A world nobody can reach any more is deleted with everything in it. */
-function deleteUnreachable(db: D1Database, worldId: string) {
-  return db
-    .prepare(
-      `DELETE FROM users WHERE id = ? AND provider = 'world'
-         AND NOT EXISTS (SELECT 1 FROM account_devices WHERE user_id = users.id)
-         AND NOT EXISTS (SELECT 1 FROM account_worlds WHERE world_id = users.id)`,
-    )
-    .bind(worldId);
-}
-
+/**
+ * The world outlives its last device for a while, so its code can still be typed on the next one.
+ * Its `updated_at` is when somebody last left it; `insertWorld` clears worlds that stay abandoned.
+ */
 async function leave(db: D1Database, remove: ReturnType<D1Database['prepare']>, worldId: string) {
-  const [removed, cleaned] = await db.batch([remove, deleteUnreachable(db, worldId)]);
-  if (!removed.success || !cleaned.success) throw new Error('A sync world could not be left.');
+  const touch = db
+    .prepare("UPDATE users SET updated_at = ? WHERE id = ? AND provider = 'world'")
+    .bind(Date.now(), worldId);
+  const [removed, touched] = await db.batch([remove, touch]);
+  if (!removed.success || !touched.success) throw new Error('A sync world could not be left.');
   if ((removed.meta?.changes ?? 0) !== 1) return noStoreJson({error: 'Not found.'}, 404);
   return noStoreJson({removed: true});
 }
