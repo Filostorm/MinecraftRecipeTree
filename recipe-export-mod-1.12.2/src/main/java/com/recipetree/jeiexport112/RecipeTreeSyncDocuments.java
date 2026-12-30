@@ -29,7 +29,7 @@ final class RecipeTreeSyncDocuments {
     static final String FORMAT = "minecraft-recipe-tree";
     static final int VERSION = 1;
     static final int MAX_SELECTIONS = 2048;
-    static final int MAX_DEPTH = 12;
+    static final int MAX_DEPTH = RecipeTreeModel.MAX_DEPTH;
     static final int MAX_ROOTS = 16;
     private static final String ITEM_PREFIX = "item|";
     private static final Pattern REGISTRY_ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");

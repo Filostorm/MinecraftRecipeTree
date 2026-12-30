@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -127,10 +128,19 @@ class RecipeTreeSyncDocumentsTest {
         JsonObject version = RecipeTreeSyncDocuments.toPortable(piston(), pack(), "now");
         version.addProperty("version", 2);
         assertThrows(IllegalArgumentException.class, () -> RecipeTreeSyncDocuments.fromPortable("t", version));
-        JsonObject deep = RecipeTreeSyncDocuments.toPortable(piston(), pack(), "now");
-        deep.getAsJsonArray("selections").get(1).getAsJsonObject()
-                .add("path", JsonParser.parseString("[0,0,0,0,0,0,0,0,0,0,0,0,0]"));
+        JsonObject deep = withBranchAtDepth(RecipeTreeSyncDocuments.MAX_DEPTH + 1);
         assertThrows(IllegalArgumentException.class, () -> RecipeTreeSyncDocuments.fromPortable("t", deep));
+    }
+
+    @Test void treesAsDeepAsTheWebsiteKeepsThemOpenInTheGame() {
+        assertEquals(65, RecipeTreeSyncDocuments.fromPortable("t", withBranchAtDepth(64)).treeDepth());
+    }
+
+    private static JsonObject withBranchAtDepth(int depth) {
+        JsonObject document = RecipeTreeSyncDocuments.toPortable(piston(), pack(), "now");
+        document.getAsJsonArray("selections").get(1).getAsJsonObject()
+                .add("path", JsonParser.parseString(Collections.nCopies(depth, 0).toString()));
+        return document;
     }
 
     @Test void aTreeBelongsToThePackItNamesOnTheSameMinecraftVersion() {

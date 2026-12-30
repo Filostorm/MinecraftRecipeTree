@@ -55,7 +55,7 @@ final class RecipeTreeTransfer {
         for (JsonElement element : selections) {
             JsonObject selection = element.getAsJsonObject();
             JsonArray path = selection.getAsJsonArray("path");
-            if (path == null || path.size() > 12) throw new IOException("Invalid selection depth");
+            if (path == null || path.size() > RecipeTreeSyncDocuments.MAX_DEPTH) throw new IOException("Invalid selection depth");
             List<Integer> normalizedPath = new ArrayList<>();
             for (JsonElement index : path) {
                 if (!index.isJsonPrimitive() || !index.getAsJsonPrimitive().isNumber())
@@ -63,7 +63,7 @@ final class RecipeTreeTransfer {
                 int value;
                 try { value = index.getAsBigDecimal().intValueExact(); }
                 catch (ArithmeticException error) { throw new IOException("Selection path must contain integers", error); }
-                if (value < 0 || value >= 32) throw new IOException("Invalid selection child index");
+                if (value < 0 || value >= RecipeTreeSyncDocuments.MAX_CHILDREN) throw new IOException("Invalid selection child index");
                 normalizedPath.add(value);
             }
             if (!seen.add(normalizedPath)) throw new IOException("Duplicate selection path");

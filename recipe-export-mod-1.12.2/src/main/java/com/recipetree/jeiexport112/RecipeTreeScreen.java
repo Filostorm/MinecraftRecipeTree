@@ -74,12 +74,14 @@ public final class RecipeTreeScreen extends GuiScreen {
     private static final int PAN_OVERVIEW_HEIGHT = 96;
     private static final int PAN_OVERVIEW_PADDING = 5;
     private static final int MAX_NO_RECIPE_CACHE = RecipeTreeModel.MAX_NODES;
-    private static final int MAX_LAYOUT_NODES = 2048;
+    private static final int MAX_LAYOUT_NODES = RecipeTreeModel.MAX_NODES;
     private static final int GRAPH_CONNECTOR_COLOR = 0xFF718171;
     private static final int NEUTRAL_NODE_BORDER = 0xFF718171;
     private static final ResourceLocation PROJECTE_TRANSMUTATION_TEXTURE =
             new ResourceLocation("projecte", "textures/gui/transmute.png");
     private static final float MIN_ZOOM = 0.28F;
+    /** Readable; for a tree too large to fit, which opens at its starting item instead. */
+    private static final float LARGE_TREE_ZOOM = 0.5F;
     private static final float MAX_ZOOM = 2.25F;
     private static final Gson SHARE_GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -352,6 +354,7 @@ public final class RecipeTreeScreen extends GuiScreen {
             case BUTTON_MODE:
                 compactMode = !compactMode;
                 invalidateLayout();
+                centerTree();
                 updateButtonLabels();
                 commitHistory(false);
                 break;
@@ -542,6 +545,7 @@ public final class RecipeTreeScreen extends GuiScreen {
         int[] childTop = new int[size];
         int[] busY = new int[size];
         boolean[] hasChildren = new boolean[size];
+        boolean[] visible = new boolean[size];
         for (int index = 0; index < size; index++) {
             minimumChildX[index] = Integer.MAX_VALUE;
             maximumChildX[index] = Integer.MIN_VALUE;
@@ -563,6 +567,12 @@ public final class RecipeTreeScreen extends GuiScreen {
             int parentBottom = parent.top + parent.height + nodeCountLabelHeight();
             int middle = parentBottom + (childTop[parentIndex] - parentBottom) / 2;
             busY[parentIndex] = middle;
+            int left = Math.min(parentX, minimumChildX[parentIndex]);
+            int right = Math.max(parentX, maximumChildX[parentIndex]);
+            visible[parentIndex] = intersectsViewport(left, parentBottom, right - left + 1,
+                    Math.max(1, childTop[parentIndex] + 1 - parentBottom),
+                    treeLeft, treeTop, treeRight, treeBottom);
+            if (!visible[parentIndex]) continue;
             Gui.drawRect(parentX, parentBottom, parentX + 1, middle + 1,
                     GRAPH_CONNECTOR_COLOR);
             Gui.drawRect(minimumChildX[parentIndex], middle,
@@ -570,8 +580,10 @@ public final class RecipeTreeScreen extends GuiScreen {
         }
         for (RecipeTreeLayout.PlacedNode<RecipeTreeModel.Node> placed : layout.nodes) {
             if (placed.parentIndex < 0 || placed.parentIndex >= size) continue;
+            if (!visible[placed.parentIndex]) continue;
             ScreenRect child = screenRect(placed);
             int childX = child.left + child.width / 2;
+            if (childX < treeLeft || childX >= treeRight) continue;
             Gui.drawRect(childX, busY[placed.parentIndex], childX + 1, child.top + 1,
                     GRAPH_CONNECTOR_COLOR);
         }
@@ -1394,10 +1406,17 @@ public final class RecipeTreeScreen extends GuiScreen {
         float fit = Math.min(1F, Math.min(availableWidth / (float) Math.max(1, layout.width),
                 availableHeight / (float) Math.max(
                         1, layout.height + NODE_COUNT_LABEL_HEIGHT)));
-        treeZoom = clamp(fit, MIN_ZOOM, 1F);
-        panX = 0;
+        treeZoom = fit < MIN_ZOOM ? LARGE_TREE_ZOOM : fit;
+        panX = fit < MIN_ZOOM ? (layout.width / 2.0 - startingItemX()) * treeZoom : 0;
         panY = 0;
         centered = true;
+    }
+
+    private double startingItemX() {
+        for (RecipeTreeLayout.PlacedNode<RecipeTreeModel.Node> placed : layout.nodes) {
+            if (placed.node == model.getPrimaryRoot()) return placed.left + placed.width / 2.0;
+        }
+        return layout.width / 2.0;
     }
 
     private void commitHistory(boolean snapshot) {
@@ -3368,7 +3387,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                                     recipe.resolveAspectSource(favorite);
                             if (restored != null) selected = restored;
                         }
-                    } else if (favorite != null && favorite.equals(recipe.getKey())) {
+                    } else if (favorite != null && recipe.isNamed(favorite)) {
                         selected = recipe;
                     }
                 }

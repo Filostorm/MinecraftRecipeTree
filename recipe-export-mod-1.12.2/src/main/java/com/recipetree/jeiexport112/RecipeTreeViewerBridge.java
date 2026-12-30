@@ -336,10 +336,11 @@ public final class RecipeTreeViewerBridge {
                     RecordingIngredients recording = new RecordingIngredients(ingredientRegistry);
                     wrapper.getIngredients(recording);
                     String wrapperClass = wrapper.getClass().getName();
-                    List<Slot> inputs = normalizeThaumicCrucibleInputs(
-                            categoryUid, wrapperClass, normalizeBrewingInputs(
-                                    wrapperClass, slots(recording.allInputs())));
-                    List<Slot> outputs = slots(recording.allOutputs());
+                    List<Slot> listedInputs = slots(recording.allInputs());
+                    List<Slot> listedOutputs = slots(recording.allOutputs());
+                    List<Slot> inputs = normalizeThaumicCrucibleInputs(categoryUid, wrapperClass,
+                            normalizeBrewingInputs(wrapperClass, listedInputs));
+                    List<Slot> outputs = listedOutputs;
                     if (outputs.isEmpty()) {
                         throw new IllegalArgumentException("recipe has no semantic output slots");
                     }
@@ -362,10 +363,18 @@ public final class RecipeTreeViewerBridge {
                     }
                     IFocus<?> nativeFocus = nativeLayoutFocus(
                             wrapperClass, correlated, focus);
-                    String recipeKey = recipeKey(categoryUid, wrapper, inputs, outputs);
-                    recipes.add(new Recipe(recipeKey, categoryUid, categoryTitle, catalyst,
+                    // The key keeps the amounts JEI lists, so that saved and shared trees find it.
+                    String earlierKey = recipeKey(categoryUid, wrapper, inputs, outputs);
+                    String recipeKey = isRegistered(wrapper) ? earlierKey
+                            : ReturnedInputs.exportedRecipeKey(categoryUid, listedInputs, listedOutputs);
+                    inputs = ReturnedInputs.last(inputs, outputs);
+                    if (CompressorAmounts.isCompressor(categoryUid)) {
+                        inputs = withCompressorAmount(categoryUid, wrapper, inputs);
+                    }
+                    recipes.add(new Recipe(recipeKey == null ? earlierKey : recipeKey,
+                            categoryUid, categoryTitle, catalyst,
                             inputs, outputs, dimensions[0], dimensions[1], category, wrapper,
-                            nativeFocus));
+                            nativeFocus).alsoNamed(earlierKey));
                 } catch (Throwable throwable) {
                     FatalErrors.rethrowIfFatal(throwable);
                     logSemanticRecordingFailure(categoryUid, wrapper, throwable);
@@ -1404,15 +1413,41 @@ public final class RecipeTreeViewerBridge {
         }
     }
 
+    private static boolean isRegistered(IRecipeWrapper wrapper) {
+        return wrapper instanceof ICraftingRecipeWrapper
+                && ((ICraftingRecipeWrapper) wrapper).getRegistryName() != null;
+    }
+
     private static String recipeKey(String categoryUid, IRecipeWrapper wrapper,
                                     List<Slot> inputs, List<Slot> outputs) {
-        if (wrapper instanceof ICraftingRecipeWrapper) {
-            ResourceLocation registryName = ((ICraftingRecipeWrapper) wrapper).getRegistryName();
-            if (registryName != null) {
-                return categoryUid + "|" + registryName.toString();
-            }
+        if (isRegistered(wrapper)) {
+            return categoryUid + "|" + ((ICraftingRecipeWrapper) wrapper).getRegistryName();
         }
         return semanticRecipeKey(categoryUid, semanticSlots(inputs), semanticSlots(outputs));
+    }
+
+    private static List<Slot> withCompressorAmount(
+            String categoryUid, IRecipeWrapper wrapper, List<Slot> inputs) {
+        try {
+            return withCompressorAmount(inputs, CompressorAmounts.amountOf(categoryUid, wrapper));
+        } catch (IllegalStateException exception) {
+            JeiExportMod.LOGGER.error("[jeiexport] Recipe Tree shows a compressor recipe with the " +
+                    "amount JEI lists: {}", exception.getMessage(), exception);
+            return inputs;
+        }
+    }
+
+    /** A compressor takes so many of its first input; its catalyst stays as it is. */
+    static List<Slot> withCompressorAmount(List<Slot> inputs, int amount) {
+        if (inputs.isEmpty()) return inputs;
+        List<Ingredient> compressed = new ArrayList<Ingredient>();
+        for (Ingredient listed : inputs.get(0).alternatives) {
+            compressed.add(new Ingredient(listed.type, listed.value, listed.key, listed.displayName,
+                    listed.amount.multiply(BigDecimal.valueOf(amount))));
+        }
+        List<Slot> result = new ArrayList<Slot>(inputs);
+        result.set(0, new Slot(compressed));
+        return Collections.unmodifiableList(result);
     }
 
     private static List<List<String>> semanticSlots(List<Slot> slots) {
@@ -1733,7 +1768,7 @@ public final class RecipeTreeViewerBridge {
         return "custom_" + Naming.sanitize(className) + "_" + Naming.hash8(className);
     }
 
-    private static String decimal(BigDecimal value) {
+    static String decimal(BigDecimal value) {
         BigDecimal normalized = value.stripTrailingZeros();
         return normalized.scale() < 0 ? normalized.setScale(0).toPlainString() :
                 normalized.toPlainString();
@@ -1927,6 +1962,7 @@ public final class RecipeTreeViewerBridge {
         private final List<Ingredient> selectableAspectSources;
         private final Map<String, List<Ingredient>> aspectSourceOutputs;
         private final boolean selectedAspectSource;
+        private String earlierKey;
 
         Recipe(String key, String categoryUid, String categoryTitle,
                Ingredient catalystMachine, List<Slot> inputs, List<Slot> outputs,
@@ -2078,6 +2114,20 @@ public final class RecipeTreeViewerBridge {
 
         public String getKey() {
             return key;
+        }
+
+        /** Trees and favorites saved by earlier versions may know the recipe by this name. */
+        Recipe alsoNamed(String earlierKey) {
+            this.earlierKey = earlierKey;
+            return this;
+        }
+
+        String getEarlierKey() {
+            return earlierKey == null ? key : earlierKey;
+        }
+
+        boolean isNamed(String name) {
+            return key.equals(name) || getEarlierKey().equals(name);
         }
 
         public String getCategoryUid() {

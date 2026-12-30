@@ -90,9 +90,9 @@ public final class RecipeTreeProgressTest {
         String json = RecipeTreeProgress.serialize(original);
         RecipeTreeProgress.StateData restored = RecipeTreeProgress.deserialize(json);
 
-        assertTrue(json.contains("\"schemaVersion\": 1"));
-        assertTrue(json.contains("\"minecraftVersion\": \"1.12.2\""));
-        assertTrue(json.contains("\"ingredientIdentityVersion\": 1"));
+        assertTrue(json.contains("\"schemaVersion\":1"));
+        assertTrue(json.contains("\"minecraftVersion\":\"1.12.2\""));
+        assertTrue(json.contains("\"ingredientIdentityVersion\":1"));
         assertEquals(new RecipeTreeProgress.SavedPlan(144, unresolvedRecipe),
                 restored.plans().get(unresolvedIngredient));
         assertEquals(unresolvedRecipe, restored.favoriteRecipes().get(unresolvedIngredient));

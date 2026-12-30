@@ -407,8 +407,42 @@ final class RecipePhase implements ExportPhase {
         String categoryUid = safeCurrentUid();
         coalesceFlattenedLogicalAlternatives(data.inputs, categoryUid);
         coalesceFlattenedLogicalAlternatives(data.catalysts, categoryUid);
+        applyCompressorAmount(categoryUid, wrapper, data, recipeIndex);
         promoteReturnedIngredients(data);
         rebuildIndexKeys(data);
+    }
+
+    private void applyCompressorAmount(String categoryUid, IRecipeWrapper wrapper, RecipeData data,
+                                       int recipeIndex) {
+        if (!CompressorAmounts.isCompressor(categoryUid) || data.inputs.isEmpty()) {
+            return;
+        }
+        try {
+            applyCompressorAmount(data, CompressorAmounts.amountOf(categoryUid, wrapper));
+        } catch (IllegalStateException exception) {
+            context.failure("recipe amount " + categoryUid + " #" + recipeIndex + ": " +
+                    exception.getMessage());
+        }
+    }
+
+    /** A compressor takes so many of its first input; what comes after that is not used up. */
+    static void applyCompressorAmount(RecipeData data, int amount) {
+        SlotData listed = data.inputs.get(0);
+        SlotData input = new SlotData();
+        input.logicalIdentity = listed.logicalIdentity;
+        for (IngredientPair pair : listed.pairs) {
+            input.pairs.add(new IngredientPair(pair.key,
+                    pair.amount.multiply(BigDecimal.valueOf(amount))));
+        }
+        List<SlotData> catalysts = new ArrayList<SlotData>(data.inputs.subList(1, data.inputs.size()));
+        data.inputs.clear();
+        data.inputs.add(input);
+        for (SlotData catalyst : catalysts) {
+            data.catalysts.add(catalyst);
+            for (IngredientPair pair : catalyst.pairs) {
+                data.retained.put(pair.key, RetentionData.reusable());
+            }
+        }
     }
 
     private void convertRecorded(Map<IIngredientType<?>, List<List<?>>> recorded,
@@ -536,26 +570,30 @@ final class RecipePhase implements ExportPhase {
         }
     }
 
+    /** How crafting leaves this stack in the grid, or null when it is used up. */
+    static RetentionData retentionOf(ItemStack input) {
+        if (input.isEmpty() || !input.getItem().hasContainerItem(input)) {
+            return null;
+        }
+        ItemStack returned = input.getItem().getContainerItem(input);
+        if (returned.isEmpty() || returned.getItem() != input.getItem()) {
+            return null;
+        }
+        int damagePerCraft = returned.getItemDamage() - input.getItemDamage();
+        if (damagePerCraft > 0 && input.isItemStackDamageable()) {
+            int remainingDurability = Math.max(1, input.getMaxDamage() - input.getItemDamage());
+            int uses = Math.max(1, remainingDurability / damagePerCraft);
+            return RetentionData.durability(uses);
+        }
+        return RetentionData.reusable();
+    }
+
     private RetentionData craftingRetention(Object ingredient, String key, int recipeIndex) {
         if (!(ingredient instanceof ItemStack)) {
             return null;
         }
-        ItemStack input = (ItemStack) ingredient;
         try {
-            if (input.isEmpty() || !input.getItem().hasContainerItem(input)) {
-                return null;
-            }
-            ItemStack returned = input.getItem().getContainerItem(input);
-            if (returned.isEmpty() || returned.getItem() != input.getItem()) {
-                return null;
-            }
-            int damagePerCraft = returned.getItemDamage() - input.getItemDamage();
-            if (damagePerCraft > 0 && input.isItemStackDamageable()) {
-                int remainingDurability = Math.max(1, input.getMaxDamage() - input.getItemDamage());
-                int uses = Math.max(1, remainingDurability / damagePerCraft);
-                return RetentionData.durability(uses);
-            }
-            return RetentionData.reusable();
+            return retentionOf((ItemStack) ingredient);
         } catch (Throwable throwable) {
             FatalErrors.rethrowIfFatal(throwable);
             context.failure("recipe retained ingredient " + safeCurrentUid() + " #" +

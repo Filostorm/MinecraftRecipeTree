@@ -24,7 +24,10 @@ final class RecipeTreeSyncDocuments {
     static final String FORMAT = "minecraft-recipe-tree";
     static final int VERSION = 1;
     static final int MAX_SELECTIONS = 2048;
-    static final int MAX_DEPTH = 12;
+    /** As deep as the website keeps trees; big packs reach about 20 levels. */
+    static final int MAX_DEPTH = 64;
+    /** The largest crafting tables take 81 stacks. */
+    static final int MAX_CHILDREN = 128;
     static final int MAX_ROOTS = 16;
     private static final String ITEM_PREFIX = "item|";
     private static final Pattern REGISTRY_ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");

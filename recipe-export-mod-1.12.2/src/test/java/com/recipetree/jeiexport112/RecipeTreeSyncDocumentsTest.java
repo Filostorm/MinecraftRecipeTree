@@ -197,10 +197,20 @@ public class RecipeTreeSyncDocumentsTest {
         JsonObject version = RecipeTreeSyncDocuments.toPortable(piston(), pack(), "now");
         version.addProperty("version", 2);
         assertRefused(version);
-        JsonObject deep = RecipeTreeSyncDocuments.toPortable(piston(), pack(), "now");
-        deep.getAsJsonArray("selections").get(1).getAsJsonObject()
-                .add("path", new JsonParser().parse("[0,0,0,0,0,0,0,0,0,0,0,0,0]"));
+        JsonObject deep = withBranchAtDepth(RecipeTreeSyncDocuments.MAX_DEPTH + 1);
         assertRefused(deep);
+    }
+
+    @Test
+    public void treesAsDeepAsTheWebsiteKeepsThemOpenInTheGame() {
+        assertEquals(65, RecipeTreeSyncDocuments.fromPortable("t", withBranchAtDepth(64)).getTreeDepth());
+    }
+
+    private static JsonObject withBranchAtDepth(int depth) {
+        JsonObject document = RecipeTreeSyncDocuments.toPortable(piston(), pack(), "now");
+        document.getAsJsonArray("selections").get(1).getAsJsonObject()
+                .add("path", new JsonParser().parse(Collections.nCopies(depth, 0).toString()));
+        return document;
     }
 
     @Test
@@ -228,7 +238,7 @@ public class RecipeTreeSyncDocumentsTest {
         RecipeTreeProgress.StateData state = new RecipeTreeProgress.StateData(
                 null, null, null, Collections.singletonList(piston().withSyncId("tree-1")), null, false, null, null);
         String json = RecipeTreeProgress.serialize(state);
-        assertTrue(json.contains("\"syncId\": \"tree-1\""));
+        assertTrue(json.contains("\"syncId\":\"tree-1\""));
         assertEquals("tree-1", RecipeTreeProgress.deserialize(json).recipeHistory().get(0).getSyncId());
         String legacy = RecipeTreeProgress.serialize(new RecipeTreeProgress.StateData(
                 null, null, null, Collections.singletonList(piston()), null, false, null, null));

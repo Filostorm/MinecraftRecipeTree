@@ -1,7 +1,6 @@
 package com.recipetree.jeiexport;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.fml.loading.FMLPaths;
@@ -22,7 +21,7 @@ import java.util.Set;
 
 /** Small client-local state. Cloud sync can replace this store without changing the planner UI. */
 public final class RecipeTreeProgress {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson GSON = new Gson();
     private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("recipe-tree-plans.json");
     private static final Path DISCOVERIES_FILE = FMLPaths.CONFIGDIR.get()
             .resolve("recipe-tree-discoveries.json");

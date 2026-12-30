@@ -1,7 +1,6 @@
 package com.recipetree.jeiexport112;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import net.minecraftforge.fml.common.Loader;
 
@@ -38,7 +37,8 @@ public final class RecipeTreeProgress {
     static final int MAX_HISTORY = 32;
 
     private static final String FILE_NAME = "recipe-tree-plans.json";
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    /** Not indented: that more than doubles the size of a saved giant tree. */
+    private static final Gson GSON = new Gson();
     private static RecipeTreeProgress instance;
 
     private final Path file;

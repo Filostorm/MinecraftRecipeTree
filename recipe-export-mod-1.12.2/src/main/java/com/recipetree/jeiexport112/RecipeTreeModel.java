@@ -6,6 +6,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -23,9 +25,12 @@ import java.util.Set;
  */
 final class RecipeTreeModel {
     static final int MAX_ROOTS = 16;
-    static final int MAX_DEPTH = 12;
-    static final int MAX_CHILDREN = 32;
-    static final int MAX_NODES = 2048;
+    /** As deep as the website keeps trees; big packs reach about 20 levels. */
+    static final int MAX_DEPTH = 64;
+    /** The largest crafting tables take 81 stacks. */
+    static final int MAX_CHILDREN = 128;
+    /** Room for the 2,048 recipes an account tree can hold, together with their ingredients. */
+    static final int MAX_NODES = 8192;
     private static final int MAX_FAVORITE_EXPANSIONS = 128;
 
     private final RecipeTreeViewerBridge bridge;
@@ -115,7 +120,7 @@ final class RecipeTreeModel {
         if (ingredient == null || recipeKey == null) return null;
         for (RecipeTreeViewerBridge.Recipe recipe :
                 flattenedRecipes(ingredient, IFocus.Mode.OUTPUT)) {
-            if (!recipe.isAspectSourcePage() && recipeKey.equals(recipe.getKey())) return recipe;
+            if (!recipe.isAspectSourcePage() && recipe.isNamed(recipeKey)) return recipe;
             RecipeTreeViewerBridge.Recipe selected = recipe.resolveAspectSource(recipeKey);
             if (selected != null) return selected;
         }
@@ -381,8 +386,9 @@ final class RecipeTreeModel {
                     BigDecimal.ZERO, Collections.singletonList(primary),
                     singletonAmountMap(primary)));
         }
+        Map<List<Integer>, Node> places = new HashMap<List<Integer>, Node>();
         for (RecipeTreeProgress.RecipeHistorySelection selection : entry.getSelections()) {
-            Node node = model.nodeAt(selection.getRootIndex(), selection.getPath());
+            Node node = model.nodeFor(selection, places);
             if (node == null) {
                 if (strict) throw new IllegalStateException("Missing saved node: " + selection.getIngredientName());
                 continue;
@@ -486,8 +492,19 @@ final class RecipeTreeModel {
         if (node.ingredient.getKey().endsWith("|enderio:energy")) return true;
         if (isKnownReusableTool(node.parent.recipe.getCategoryUid(),
                 node.ingredient.getKey())) return true;
+        if (isCompressorCatalyst(node.parent.recipe, node.ingredient.getKey())) return true;
         BigDecimal returned = outputAmount(node.parent.recipe, node.ingredient.getKey());
         return returned.compareTo(positiveOrOne(node.quantityPerParentCraft)) >= 0;
+    }
+
+    static boolean isCompressorCatalyst(RecipeTreeViewerBridge.Recipe recipe, String ingredientKey) {
+        if (recipe.getInputs().isEmpty()) return false;
+        Set<String> compressed = new HashSet<String>();
+        for (RecipeTreeViewerBridge.Ingredient ingredient
+                : recipe.getInputs().get(0).getAlternatives()) {
+            compressed.add(ingredient.getKey());
+        }
+        return CompressorAmounts.isCatalyst(recipe.getCategoryUid(), compressed, ingredientKey);
     }
 
     static boolean isKnownReusableTool(String categoryUid, String ingredientKey) {
@@ -505,8 +522,7 @@ final class RecipeTreeModel {
 
     boolean toggleReusableInput(Node node) {
         if (node == null || node.parent == null || node.parent.recipe == null) return false;
-        boolean reusable = !progress.isReusableInput(
-                node.parent.recipe.getKey(), node.ingredient.getKey());
+        boolean reusable = !isMarkedReusable(node.parent.recipe, node.ingredient);
         setReusableInput(node, reusable);
         return reusable;
     }
@@ -518,7 +534,7 @@ final class RecipeTreeModel {
         List<RecipeTreeViewerBridge.Ingredient> alternatives = inputAlternatives(
                 recipe, ingredient.getKey());
         if (!alternatives.isEmpty()) {
-            boolean reusable = !progress.isReusableInput(recipe.getKey(), ingredient.getKey());
+            boolean reusable = !isMarkedReusable(recipe, ingredient);
             setReusableInput(recipe, alternatives, reusable);
             return reusable;
         }
@@ -536,7 +552,14 @@ final class RecipeTreeModel {
             RecipeTreeViewerBridge.Recipe recipe,
             RecipeTreeViewerBridge.Ingredient ingredient) {
         return recipe != null && ingredient != null
-                && progress.isReusableInput(recipe.getKey(), ingredient.getKey());
+                && isMarkedReusable(recipe, ingredient);
+    }
+
+    private boolean isMarkedReusable(
+            RecipeTreeViewerBridge.Recipe recipe,
+            RecipeTreeViewerBridge.Ingredient ingredient) {
+        return progress.isReusableInput(recipe.getKey(), ingredient.getKey())
+                || progress.isReusableInput(recipe.getEarlierKey(), ingredient.getKey());
     }
 
     private static List<RecipeTreeViewerBridge.Ingredient> inputAlternatives(
@@ -565,6 +588,7 @@ final class RecipeTreeModel {
             ingredientKeys.add(alternative.getKey());
         }
         progress.setReusableInputs(recipe.getKey(), ingredientKeys, reusable);
+        if (!reusable) progress.setReusableInputs(recipe.getEarlierKey(), ingredientKeys, false);
         refreshManualReusableInputs();
     }
 
@@ -572,8 +596,7 @@ final class RecipeTreeModel {
         for (Node candidate : allNodes()) {
             candidate.manualReusableInput = candidate.parent != null
                     && candidate.parent.recipe != null
-                    && progress.isReusableInput(
-                            candidate.parent.recipe.getKey(), candidate.ingredient.getKey());
+                    && isMarkedReusable(candidate.parent.recipe, candidate.ingredient);
         }
         for (Node root : roots) {
             for (Node child : root.children) child.refreshDemandFromParent();
@@ -635,8 +658,7 @@ final class RecipeTreeModel {
                     perCraft,
                     group.alternatives,
                     group.amounts);
-            child.manualReusableInput = progress.isReusableInput(
-                    node.recipe.getKey(), selected.getKey());
+            child.manualReusableInput = isMarkedReusable(node.recipe, selected);
             child.refreshDemandFromParent();
             node.children.add(child);
             availableNodes--;
@@ -761,19 +783,56 @@ final class RecipeTreeModel {
         return node;
     }
 
+    /**
+     * The node a saved choice belongs to. An ingredient that is no longer where it was saved is
+     * looked for among the others of its recipe, whose order the website and older versions of the
+     * mod do not always share. {@code places} remembers what was found for the choices below it.
+     */
+    Node nodeFor(RecipeTreeProgress.RecipeHistorySelection selection,
+                         Map<List<Integer>, Node> places) {
+        List<Integer> place = new ArrayList<Integer>();
+        place.add(selection.getRootIndex());
+        place.addAll(selection.getPath());
+        Node node = nodeAt(selection.getRootIndex(), selection.getPath());
+        if (place.size() > 1) {
+            Node parent = places.get(place.subList(0, place.size() - 1));
+            if (parent != null) {
+                node = childFor(parent, place.get(place.size() - 1), selection.getIngredientIdentity());
+            }
+        }
+        if (node != null) places.put(place, node);
+        return node;
+    }
+
+    private static Node childFor(Node parent, int index, String ingredientKey) {
+        Node expected = index >= 0 && index < parent.children.size() ? parent.children.get(index) : null;
+        if (expected != null && expected.accepts(ingredientKey)) return expected;
+        Node found = null;
+        for (Node child : parent.children) {
+            if (!child.accepts(ingredientKey)) continue;
+            if (found != null) return expected;
+            found = child;
+        }
+        return found == null ? expected : found;
+    }
+
     private void appendSelections(
             Node node,
             int rootIndex,
             List<Integer> path,
             List<RecipeTreeProgress.RecipeHistorySelection> destination) {
-        destination.add(new RecipeTreeProgress.RecipeHistorySelection(
-                rootIndex,
-                path,
-                node.ingredient.getKey(),
-                node.ingredient.getDisplayName(),
-                node.recipe == null ? null : node.recipe.getKey(),
-                node.recipe == null ? null : node.recipe.getCategoryUid(),
-                node.manualReusableInput));
+        // The recipe above brings back an ingredient nothing was chosen for.
+        if (node.parent == null || node.recipe != null || node.manualReusableInput
+                || node.alternativeIndex != 0) {
+            destination.add(new RecipeTreeProgress.RecipeHistorySelection(
+                    rootIndex,
+                    path,
+                    node.ingredient.getKey(),
+                    node.ingredient.getDisplayName(),
+                    node.recipe == null ? null : node.recipe.getKey(),
+                    node.recipe == null ? null : node.recipe.getCategoryUid(),
+                    node.manualReusableInput));
+        }
         for (int index = 0; index < node.children.size(); index++) {
             List<Integer> childPath = new ArrayList<Integer>(path);
             childPath.add(index);
@@ -794,7 +853,15 @@ final class RecipeTreeModel {
     }
 
     private int nodeCount() {
-        return allNodes().size();
+        int count = 0;
+        for (Node root : roots) count += subtreeSize(root);
+        return count;
+    }
+
+    private static int subtreeSize(Node node) {
+        int count = 1;
+        for (Node child : node.children) count += subtreeSize(child);
+        return count;
     }
 
     private static void collectNodes(Node node, List<Node> destination, Set<Node> seen) {
@@ -1010,6 +1077,10 @@ final class RecipeTreeModel {
 
         BigDecimal crafts() {
             return demand.divide(positiveOrOne(outputPerCraft), 0, RoundingMode.CEILING);
+        }
+
+        private boolean accepts(String key) {
+            return ingredient.getKey().equals(key) || alternativeIndex(key) >= 0;
         }
 
         private int alternativeIndex(String key) {

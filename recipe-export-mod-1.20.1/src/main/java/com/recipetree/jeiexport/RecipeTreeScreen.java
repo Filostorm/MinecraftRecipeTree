@@ -386,11 +386,13 @@ public final class RecipeTreeScreen extends Screen {
         }
         previewNode = rootNode;
         invalidateTreeLayout();
+        Map<List<Integer>, PlanNode> places = new LinkedHashMap<>();
         for (RecipeTreeProgress.RecipeHistorySelection selection : selections) {
             if (selection == null || selection.path() == null) continue;
             PlanNode node;
             try {
-                node = nodeAtImportedPath(selection.rootIndex(), selection.path());
+                node = nodeForSelection(
+                        selection.rootIndex(), selection.path(), selection.ingredientKey(), places);
             } catch (IllegalArgumentException ignored) {
                 continue;
             }
@@ -725,16 +727,16 @@ public final class RecipeTreeScreen extends Screen {
         CompactTreeLayout treeLayout = currentTreeLayout();
         int contentWidth = treeLayout.width;
         List<TreeLayoutNode> layoutNodes = treeLayout.nodes;
-        if (centerTreeRequested) {
+        if (centerTreeRequested || !treeViewInitialized) {
             int viewportHeight = Math.max(1, treeViewportBottom - treeViewportTop);
-            treePanX = (viewportWidth - contentWidth * treeZoom) / 2.0;
-            treePanY = (viewportHeight - treeLayout.height * treeZoom) / 2.0;
+            TreeLayoutNode start = treeLayout.nodesByPlan.get(rootNode);
+            // The middle of a tree too large for the view can be empty, so show its starting item.
+            boolean fits = contentWidth * treeZoom <= viewportWidth && treeLayout.height * treeZoom <= viewportHeight;
+            double middle = fits || start == null ? contentWidth / 2.0 : start.left + start.width / 2.0;
+            treePanX = viewportWidth / 2.0 - middle * treeZoom;
+            treePanY = fits && centerTreeRequested ? (viewportHeight - treeLayout.height * treeZoom) / 2.0 : 8;
             treeViewInitialized = true;
             centerTreeRequested = false;
-        } else if (!treeViewInitialized) {
-            treePanX = Math.max(8, (viewportWidth - contentWidth) / 2.0);
-            treePanY = 8;
-            treeViewInitialized = true;
         }
 
         double modelMouseX = toTreeX(mouseX);
@@ -3237,6 +3239,37 @@ public final class RecipeTreeScreen extends Screen {
         return nodeAtImportedPath(0, path);
     }
 
+    /**
+     * The node a saved choice belongs to. An ingredient that is no longer where it was saved is
+     * looked for among the others of its recipe, whose order the website does not always share.
+     * {@code places} remembers what was found for the choices below it.
+     */
+    private PlanNode nodeForSelection(
+            int rootIndex, List<Integer> path, String key, Map<List<Integer>, PlanNode> places) {
+        List<Integer> place = new ArrayList<>();
+        place.add(rootIndex);
+        place.addAll(path);
+        PlanNode parent = path.isEmpty() ? null : places.get(place.subList(0, place.size() - 1));
+        PlanNode node = parent == null
+                ? nodeAtImportedPath(rootIndex, path) : childFor(parent, path.get(path.size() - 1), key);
+        places.put(place, node);
+        return node;
+    }
+
+    private PlanNode childFor(PlanNode parent, int index, String key) {
+        PlanNode expected = index >= 0 && index < parent.children.size() ? parent.children.get(index) : null;
+        if (expected != null && accepts(expected, key)) return expected;
+        List<PlanNode> others = parent.children.stream().filter(child -> accepts(child, key)).toList();
+        if (others.size() == 1) return others.get(0);
+        if (expected != null) return expected;
+        throw new IllegalArgumentException("A shared branch does not match its parent recipe");
+    }
+
+    private boolean accepts(PlanNode node, String key) {
+        return ingredientKey(node.ingredient).equals(key)
+                || node.ingredientOptions.stream().anyMatch(option -> ingredientKey(option).equals(key));
+    }
+
     private PlanNode nodeAtImportedPath(int rootIndex, List<Integer> path) {
         if (rootIndex < 0 || rootIndex >= startingNodes.size()) {
             throw new IllegalArgumentException("Shared tree references a missing starting node");
@@ -3323,16 +3356,18 @@ public final class RecipeTreeScreen extends Screen {
             throw new IllegalArgumentException("Invalid shared selection count");
         }
         int skipped = 0;
+        Map<List<Integer>, PlanNode> places = new LinkedHashMap<>();
         for (JsonElement element : selections) {
             if (!element.isJsonObject()) throw new IllegalArgumentException("Invalid shared selection");
             JsonObject selection = element.getAsJsonObject();
             JsonArray jsonPath = selection.getAsJsonArray("path");
-            if (jsonPath == null || jsonPath.size() > 12) {
+            if (jsonPath == null || jsonPath.size() > RecipeTreeSyncDocuments.MAX_DEPTH) {
                 throw new IllegalArgumentException("Shared tree exceeds the in-game depth limit");
             }
             List<Integer> path = new ArrayList<>();
             jsonPath.forEach(segment -> path.add(segment.getAsInt()));
-            PlanNode node = nodeAtImportedPath(rootIndex, path);
+            PlanNode node = nodeForSelection(
+                    rootIndex, path, requiredString(selection, "itemKey", 512), places);
             selectPortableIngredient(node, requiredString(selection, "itemKey", 512));
             if (!ingredientKey(node.ingredient).equals(requiredString(selection, "itemKey", 512))) {
                 throw new IllegalArgumentException("A shared ingredient does not match its recipe branch");
@@ -6416,7 +6451,7 @@ public final class RecipeTreeScreen extends Screen {
         private void setRecipe(RecipePage<?> recipe) {
             this.recipe = recipe;
             this.outputPerCraft = outputAmount(recipe, ingredient);
-            if (depth() >= 12) {
+            if (depth() >= RecipeTreeSyncDocuments.MAX_DEPTH) {
                 this.children = List.of();
                 invalidateTreeLayout();
                 invalidatePlanSummary();
@@ -6424,7 +6459,7 @@ public final class RecipeTreeScreen extends Screen {
             }
             long crafts = RecipeQuantityMath.craftsFor(quantity, outputPerCraft);
             this.children = groupedInputs(recipe).stream()
-                    .limit(32)
+                    .limit(RecipeTreeSyncDocuments.MAX_CHILDREN)
                     .map(input -> new PlanNode(
                             input.ingredient,
                             RecipeQuantityMath.inputTotal(input.quantity, crafts),
@@ -6446,7 +6481,7 @@ public final class RecipeTreeScreen extends Screen {
         }
 
         private void expandFavoriteRecipe() {
-            if (restoringHistory || recipe != null || depth() >= 12 || repeatsAncestorIngredient()) return;
+            if (restoringHistory || recipe != null || depth() >= RecipeTreeSyncDocuments.MAX_DEPTH || repeatsAncestorIngredient()) return;
             String favorite = stack.isEmpty()
                     ? progress.favoriteRecipe(ingredientKey(ingredient))
                     : progress.favoriteRecipe(stack);

@@ -17,7 +17,8 @@ class RecipeTreeTransferTest {
         assertEquals(1, RecipeTreeTransfer.validate(json).getAsJsonArray("reusableInputs").size());
     }
     @Test void rejectsFractionalNegativeDeepAndDuplicatePaths() {
-        for (String path : new String[]{"[0.5]", "[\"0\"]", "[true]", "[-1]", "[32]", "[0,0,0,0,0,0,0,0,0,0,0,0,0]"}) {
+        for (String path : new String[]{"[0.5]", "[\"0\"]", "[true]", "[-1]", "[128]",
+                java.util.Collections.nCopies(RecipeTreeSyncDocuments.MAX_DEPTH + 1, 0).toString()}) {
             assertThrows(IOException.class, () -> RecipeTreeTransfer.validate("{\"selections\":[" + selection(path) + "]}"));
         }
         assertThrows(IOException.class, () -> RecipeTreeTransfer.validate("{\"selections\":[" + selection("[]") + "," + selection("[]") + "]}"));

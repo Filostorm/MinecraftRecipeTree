@@ -193,7 +193,7 @@ public class RecipeTreeModelSafetyTest {
     public void childLimitRetainsEveryOmittedInputAsMaterialDemand() throws Exception {
         RecipeTreeViewerBridge.Ingredient root = ingredient("item|example:root", 1);
         List<RecipeTreeViewerBridge.Slot> inputs = new ArrayList<RecipeTreeViewerBridge.Slot>();
-        for (int index = 0; index < 40; index++) {
+        for (int index = 0; index < RecipeTreeModel.MAX_CHILDREN + 8; index++) {
             inputs.add(slot(ingredient("item|example:input_" + index, 1)));
         }
 
@@ -211,7 +211,7 @@ public class RecipeTreeModelSafetyTest {
             assertAmount("1", truncated.getQuantityPerCraft());
         }
         RecipeTreeModel.Summary summary = model.summarize(false);
-        assertEquals(40, summary.materials.size());
+        assertEquals(RecipeTreeModel.MAX_CHILDREN + 8, summary.materials.size());
         for (RecipeTreeModel.SummaryEntry entry : summary.materials) {
             assertAmount("1", entry.remaining);
         }
@@ -257,7 +257,7 @@ public class RecipeTreeModelSafetyTest {
     }
 
     @Test
-    public void globalNodeLimitStopsAt2048AndAccountsForTheRemainder() throws Exception {
+    public void globalNodeLimitStopsTheTreeAndAccountsForTheRemainder() throws Exception {
         RecipeTreeViewerBridge.Ingredient root = ingredient("item|example:global_root", 1);
         RecipeTreeModel model = model(root, 1);
         Deque<RecipeTreeModel.Node> queue = new ArrayDeque<RecipeTreeModel.Node>();
@@ -287,6 +287,37 @@ public class RecipeTreeModelSafetyTest {
         assertEquals(1, truncatedAt.getTruncatedDemands().size());
         assertEquals(RecipeTreeModel.TruncationReason.NODE_LIMIT,
                 truncatedAt.getTruncatedDemands().get(0).getReason());
+    }
+
+    @Test
+    public void savedTreesKeepOnlyWhatWasChosen() throws Exception {
+        RecipeTreeViewerBridge.Ingredient root = ingredient("item|example:result", 1);
+        RecipeTreeViewerBridge.Ingredient made = ingredient("item|example:made", 1);
+        RecipeTreeViewerBridge.Ingredient plain = ingredient("item|example:plain", 1);
+        RecipeTreeViewerBridge.Ingredient oak = ingredient("item|example:oak", 1);
+        RecipeTreeViewerBridge.Ingredient birch = ingredient("item|example:birch", 1);
+        RecipeTreeViewerBridge.Ingredient tool = ingredient("item|example:tool", 1);
+        RecipeTreeModel model = model(root, 1);
+        assertTrue(model.setRecipe(model.getPrimaryRoot(), recipe("root-recipe",
+                Arrays.asList(slot(plain), slot(made), slot(oak, birch), slot(tool)),
+                Collections.singletonList(slot(root))), false));
+        List<RecipeTreeModel.Node> children = model.getPrimaryRoot().getChildren();
+        assertTrue(model.setRecipe(children.get(1), recipe("made-recipe",
+                Collections.singletonList(slot(ingredient("item|example:raw", 1))),
+                Collections.singletonList(slot(made))), false));
+        assertTrue(model.selectAlternative(children.get(2), 1, false));
+        assertTrue(model.toggleReusableInput(children.get(3)));
+
+        List<String> saved = new ArrayList<String>();
+        for (RecipeTreeProgress.RecipeHistorySelection selection
+                : model.historyEntry(false, false).getSelections()) {
+            saved.add(selection.getPath() + " " + selection.getIngredientIdentity());
+        }
+        assertEquals(Arrays.asList(
+                "[] item|example:result",
+                "[1] item|example:made",
+                "[2] item|example:birch",
+                "[3] item|example:tool"), saved);
     }
 
     @Test
@@ -520,6 +551,36 @@ public class RecipeTreeModelSafetyTest {
                 null,
                 null,
                 null);
+    }
+
+    @Test
+    public void savedBranchesFollowTheirIngredientWhenTheOrderOfARecipeChanged() throws Exception {
+        RecipeTreeViewerBridge.Ingredient essence = ingredient("item|example:essence", 1);
+        RecipeTreeViewerBridge.Ingredient seeds = ingredient("item|example:seeds", 1);
+        RecipeTreeViewerBridge.Ingredient fertilizer = ingredient("item|example:fertilizer", 1);
+        RecipeTreeViewerBridge.Ingredient dust = ingredient("item|example:dust", 1);
+        RecipeTreeModel model = model(essence, 1);
+        RecipeTreeModel.Node root = model.getPrimaryRoot();
+        assertTrue(model.setRecipe(root, recipe("grow",
+                Arrays.asList(slot(fertilizer), slot(seeds)),
+                Collections.singletonList(slot(essence))), false));
+        RecipeTreeModel.Node second = root.getChildren().get(1);
+        assertTrue(model.setRecipe(second, recipe("seeds",
+                Collections.singletonList(slot(dust)),
+                Collections.singletonList(slot(seeds))), false));
+
+        java.util.Map<List<Integer>, RecipeTreeModel.Node> places =
+                new java.util.HashMap<List<Integer>, RecipeTreeModel.Node>();
+        assertSame(root, model.nodeFor(saved(essence), places));
+        assertSame(second, model.nodeFor(saved(seeds, 0), places));
+        assertSame(second.getChildren().get(0), model.nodeFor(saved(dust, 0, 0), places));
+        assertSame(root.getChildren().get(0), model.nodeFor(saved(fertilizer, 1), places));
+    }
+
+    private static RecipeTreeProgress.RecipeHistorySelection saved(
+            RecipeTreeViewerBridge.Ingredient ingredient, Integer... path) {
+        return new RecipeTreeProgress.RecipeHistorySelection(
+                0, Arrays.asList(path), ingredient.getKey(), "name", null, null, false);
     }
 
     private static int countNodes(List<RecipeTreeModel.Node> roots) {
