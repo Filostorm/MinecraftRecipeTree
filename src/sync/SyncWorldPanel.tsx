@@ -4,6 +4,7 @@ import {useData} from '../data/DataContext';
 import {useDatasetCatalog} from '../data/DatasetCatalogContext';
 import {theme} from '../theme';
 import {copyText} from '../ui/clipboard';
+import {forgetLinkCode} from './linkCodeArrival';
 import {useTreeSync} from './TreeSyncContext';
 import {syncStyles as styles} from './syncStyles';
 import {
@@ -43,6 +44,7 @@ export function SyncWorldPanel({onOpenPack}: {onOpenPack?(): void}) {
     run(async () => {
       const world = await sync.connectWorld(code);
       sync.setLinkCodeDraft('');
+      forgetLinkCode();
       setNotice(`Connected to ${world.packName}. Its trees now sync here.`);
     });
   };
@@ -58,7 +60,7 @@ export function SyncWorldPanel({onOpenPack}: {onOpenPack?(): void}) {
           <View style={styles.grow}>
             <Text style={styles.rowTitle}>{world.packName}</Text>
             <Text style={styles.rowDetail}>
-              {worldLabel(world)} · Minecraft {world.minecraftVersion}
+              {world.worldName ? `${world.worldName} · ` : ''}Minecraft {world.minecraftVersion}
             </Text>
           </View>
           {inUse && <Text style={styles.badge}>In use</Text>}
@@ -69,7 +71,7 @@ export function SyncWorldPanel({onOpenPack}: {onOpenPack?(): void}) {
           </Text>
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel={`Copy the code for ${world.packName}, ${worldLabel(world)}`}
+            accessibilityLabel={`Copy the code for ${worldLabel(world)}`}
             style={styles.button}
             onPress={() => run(async () => {
               await copyText(world.code);
@@ -81,7 +83,7 @@ export function SyncWorldPanel({onOpenPack}: {onOpenPack?(): void}) {
         {leaving === world.id ? (
           <>
             <Text style={styles.help}>
-              Trees from this world stop updating here
+              This pack's trees stop updating here
               {world.account ? ' and on every device signed in to your account' : ''}. If no other
               device uses the code, its synced copies are deleted.
             </Text>
@@ -106,7 +108,7 @@ export function SyncWorldPanel({onOpenPack}: {onOpenPack?(): void}) {
             {here && !inUse && (
               <TouchableOpacity
                 accessibilityRole="button"
-                accessibilityLabel={`Use ${worldLabel(world)} for new trees`}
+                accessibilityLabel={`Use the code ${world.code} for new trees`}
                 style={styles.button}
                 onPress={() => sync.chooseWorld(world)}>
                 <Text style={styles.buttonText}>Use this</Text>
@@ -126,7 +128,7 @@ export function SyncWorldPanel({onOpenPack}: {onOpenPack?(): void}) {
             )}
             <TouchableOpacity
               accessibilityRole="button"
-              accessibilityLabel={`Stop syncing ${world.packName}, ${worldLabel(world)}`}
+              accessibilityLabel={`Stop syncing ${worldLabel(world)}`}
               style={styles.button}
               onPress={() => setLeaving(world.id)}>
               <Text style={styles.buttonText}>Disconnect</Text>
@@ -175,15 +177,15 @@ export function SyncWorldPanel({onOpenPack}: {onOpenPack?(): void}) {
       {notice && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
       {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       <Text style={styles.help}>
-        In Minecraft, open Recipe Tree, choose Import / Export, then Sync. Pick one code for every
-        world or one for the world you are in, and type it here.
+        In Minecraft, open Recipe Tree, choose Import / Export, then Sync. Type the code here, or
+        choose Open website there and it is filled in for you.
       </Text>
       <Text style={styles.help}>
         {sync.signedIn
           ? 'Your account remembers these codes on all your devices. Anyone you give a code to can see and change its trees.'
           : 'No account needed. Sign in only if you want your own trees and codes to follow you to other devices. Anyone with a code can see and change its trees.'}
       </Text>
-      {sync.worlds.length > 0 && <Text style={styles.label}>CONNECTED WORLDS</Text>}
+      {sync.worlds.length > 0 && <Text style={styles.label}>CONNECTED PACKS</Text>}
       {sync.worlds.map(row)}
     </View>
   );

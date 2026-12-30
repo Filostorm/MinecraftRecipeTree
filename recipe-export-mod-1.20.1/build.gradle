@@ -14,6 +14,12 @@ base {
 // Mojang ships official compiled-for-Java-17 code since 1.18, so mods need Java 17.
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
+// The mod's wording and the code every Minecraft version shares.
+sourceSets.main {
+    java.srcDir '../recipe-export-mod-shared/src/main/java'
+    resources.srcDir '../recipe-export-mod-shared/src/main/resources'
+}
+
 minecraft {
     // Official mojang mappings.
     mappings channel: 'official', version: minecraft_version

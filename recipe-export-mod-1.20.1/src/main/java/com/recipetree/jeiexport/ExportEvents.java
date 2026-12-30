@@ -1,5 +1,7 @@
 package com.recipetree.jeiexport;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.Difficulty;
@@ -138,8 +140,8 @@ public final class ExportEvents {
                 "jeiexport.iconScale", ExportManifestContract.DEFAULT_ICON_SCALE);
         try {
             ExportJob.start(JeiExportPlugin.runtime(), phases, iconScale);
-            ExportJob.chat("Automatic export started at speed " + ExportJob.speed()
-                    + " (" + ExportPacing.label(ExportJob.speed()) + ").",
+            ExportJob.chat(text("export.auto",
+                    "n", ExportJob.speed(), "label", ExportPacing.label(ExportJob.speed())),
                     ChatFormatting.GREEN);
         } catch (Exception e) {
             JeiExportMod.LOGGER.error("Auto-export failed to start", e);

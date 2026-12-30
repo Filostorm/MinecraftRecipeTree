@@ -28,7 +28,7 @@ function webStorage(entries = {}) {
 function account() {
   const d1 = sqliteD1();
   const runtime = {...authentication.runtime, DB: d1.DB};
-  const network = {online: true};
+  const network = {online: true, authorization: authentication.authorization};
   const device = (source = 'web', storage = webStorage()) => {
     const timers = [];
     const remote = [];
@@ -44,7 +44,7 @@ function account() {
         if (!network.online) throw new TypeError('Network request failed');
         const request = new Request(`${TEST_ORIGIN}${path}`, {
           ...init,
-          headers: {...init.headers, Authorization: authentication.authorization, Origin: TEST_ORIGIN},
+          headers: {...init.headers, Authorization: network.authorization, Origin: TEST_ORIGIN},
         });
         return handleAccountSync(request, runtime, new URL(request.url));
       },
@@ -189,4 +189,15 @@ test('sync progress is kept per account and survives a restart', async () => {
   await restarted.engine.sync();
   assert.deepEqual(restarted.remote, [], 'nothing already applied is offered again');
   assert.equal(restarted.engine.getStatus().pendingCount, 0);
+});
+
+test('a refused sign-in or code is left for tree sync to explain', async context => {
+  const {network, device} = account();
+  context.mock.method(console, 'warn', () => {});
+  const browser = device();
+  await browser.engine.sync();
+  network.authorization = 'Bearer mrtv_expired';
+  await browser.engine.sync();
+  const {status, message} = browser.engine.getStatus();
+  assert.deepEqual({status, message}, {status: 'error', message: null});
 });

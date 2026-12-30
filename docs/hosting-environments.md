@@ -82,6 +82,8 @@ their own. Use the ordinary `npm run build` when testing the local database itse
 - The same migration and lazy schema add `account_records` (recipe choices and synced settings).
 - Migration `0013_sync_worlds` adds the sync-code worlds, the accounts that carry them and the code-attempt log
   used for rate limiting; the Worker creates these lazily as well. `/api/sync/worlds*` works without an account.
+- Migration `0014_shared_trees` adds the world name kept with each synced tree and the trees shared as links, also created
+  lazily. `POST /api/shared-trees` makes a link and `/t/<code>` opens it; neither needs an account.
 - Routes: `/api/sync/trees`, `/api/sync/trees/<id>`, `/api/sync/records`, `/api/sync/link/*`, `/api/sync/devices` and the
   `/link` redirect. `/api/sync/*` and `/link` are in the `run_worker_first` list in `vite.config.ts`.
   They are answered by the environment's own Worker and D1; the beta data proxy must not forward

@@ -1,10 +1,13 @@
 package com.recipetree.jeiexport112;
 
 import com.google.gson.JsonObject;
+import com.recipetree.share.TreeLinks;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraftforge.fml.common.Loader;
+import org.lwjgl.Sys;
 
+import java.awt.Desktop;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,7 +16,6 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -28,7 +30,9 @@ final class RecipeTreeSyncClient {
     static final String ORIGIN_PROPERTY = "recipetree.syncOrigin";
     private static final int MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
     private static final int NOTED_CACHE_SIZE = 256;
-    private static RecipeTreeSyncWorlds instance;
+    private static RecipeTreeSyncCode instance;
+    private static ScheduledExecutorService executor;
+    private static HttpTransport transport;
     private static JsonObject pack;
     /**
      * History content already reported in the active world, so reporting a whole History after an
@@ -49,14 +53,26 @@ final class RecipeTreeSyncClient {
     private RecipeTreeSyncClient() {
     }
 
-    /** The sync of the world being played. Ask again each time: the world or its code can change. */
     static RecipeTreeSync get() {
-        return worlds().active();
+        return code().sync();
     }
 
-    static synchronized RecipeTreeSyncWorlds worlds() {
+    /** Runs a slow task, such as a request or packing a file, away from the game. */
+    static void inBackground(Runnable task) {
+        code();
+        executor.execute(task);
+    }
+
+    /** Sends a request that belongs to no code or account. */
+    static TreeLinks.Answer send(String method, String path, String json) throws IOException {
+        code();
+        RecipeTreeSync.Reply reply = transport.send(method, path, null, json);
+        return new TreeLinks.Answer(reply.status(), reply.body());
+    }
+
+    static synchronized RecipeTreeSyncCode code() {
         if (instance == null) {
-            final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+            executor = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
                 @Override
                 public Thread newThread(Runnable task) {
                     Thread thread = new Thread(task, "Recipe Tree sync");
@@ -68,18 +84,12 @@ final class RecipeTreeSyncClient {
             JsonObject identity = currentPack();
             final String minecraftVersion = identity.get("minecraftVersion").getAsString();
             final String packName = identity.get("name").getAsString();
-            final HttpTransport transport = new HttpTransport(origin, userAgent());
-            instance = new RecipeTreeSyncWorlds(
+            transport = new HttpTransport(origin, userAgent());
+            RecipeTreeSync sync = new RecipeTreeSync(
                     Loader.instance().getConfigDir().toPath().resolve("recipe-tree-sync.json"),
-                    minecraftVersion, packName, transport, executor,
-                    new RecipeTreeSyncWorlds.Opener() {
-                        @Override
-                        public RecipeTreeSync open(Path stateFile) {
-                            return new RecipeTreeSync(
-                                    stateFile, origin, minecraftVersion, packName, transport, executor,
-                                    System::currentTimeMillis, () -> UUID.randomUUID().toString());
-                        }
-                    });
+                    origin, minecraftVersion, packName, transport, executor,
+                    System::currentTimeMillis, () -> UUID.randomUUID().toString());
+            instance = new RecipeTreeSyncCode(sync, minecraftVersion, packName, transport, executor);
         }
         return instance;
     }
@@ -110,7 +120,7 @@ final class RecipeTreeSyncClient {
     /** Tells sync which world's History is live; joining a world also checks the account. */
     static void worldChanged(String world) {
         try {
-            worlds().setWorld(world);
+            get().setActiveWorld(world, world == null ? null : worldName());
             clearNoted();
             if (world != null) get().requestSync();
         } catch (RuntimeException error) {
@@ -139,10 +149,10 @@ final class RecipeTreeSyncClient {
     static String worldName() {
         Minecraft minecraft = Minecraft.getMinecraft();
         if (minecraft.isSingleplayer() && minecraft.getIntegratedServer() != null) {
-            return RecipeTreeSyncWorlds.displayName(minecraft.getIntegratedServer().getWorldName(), null);
+            return RecipeTreeSyncCode.displayName(minecraft.getIntegratedServer().getWorldName(), null);
         }
         ServerData server = minecraft.getCurrentServerData();
-        return RecipeTreeSyncWorlds.displayName(
+        return RecipeTreeSyncCode.displayName(
                 server == null ? null : server.serverName, server == null ? "" : server.serverIP);
     }
 
@@ -152,6 +162,25 @@ final class RecipeTreeSyncClient {
         String name = "Minecraft " + identity.get("minecraftVersion").getAsString()
                 + " · " + identity.get("name").getAsString();
         return name.length() <= 80 ? name : name.substring(0, 80);
+    }
+
+    /** Opens a page of the website in the player's browser. False when that is not possible. */
+    static boolean openWebsite(String path) {
+        return openAddress(origin() + path);
+    }
+
+    static boolean openAddress(String address) {
+        try {
+            // The same route Minecraft 1.12.2 uses for chat links, with LWJGL's opener as fallback.
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                Desktop.getDesktop().browse(new URI(address));
+                return true;
+            }
+            return Sys.openURL(address);
+        } catch (Exception error) {
+            JeiExportMod.LOGGER.warn("[jeiexport] Could not open the Recipe Tree website", error);
+            return false;
+        }
     }
 
     static String origin() {

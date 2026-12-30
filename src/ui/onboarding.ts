@@ -17,6 +17,13 @@ export function hasSeenOnboarding(): boolean {
   }
 }
 
+/** Someone who followed a sync code or a tree link came for that; the welcome waits for another visit. */
+export function openedFromLink(): boolean {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
+  const {searchParams} = new URL(window.location.href);
+  return searchParams.has('link') || searchParams.has('tree');
+}
+
 export function markOnboardingSeen(): void {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return;
   try {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {packNameKey, samePackName} from '../data/packName.ts';
-import {groupTreesByPack, itemLabelFromKey} from './treePacks.ts';
+import {NO_WORLD, groupTreesByPack, itemLabelFromKey, treesOfWorld, worldChoices} from './treePacks.ts';
 
 const tree = (id, minecraftVersion, packName, revision) => ({
   id, minecraftVersion, packName, revision, rootKey: 'item|minecraft:piston', source: 'minecraft', updatedAt: 0,
@@ -43,4 +43,14 @@ test('an item of a pack that is not loaded still has a readable name', () => {
   assert.equal(itemLabelFromKey('item|minecraft:sticky_piston'), 'Sticky Piston');
   assert.equal(itemLabelFromKey('fluid|gregtech:sulfuric_acid'), 'Sulfuric Acid');
   assert.equal(itemLabelFromKey('item|minecraft:planks@2'), 'Planks');
+});
+
+test('worlds are offered only when there is more than one, unnamed trees last', () => {
+  const made = (id, worldName) => ({...tree(id, '1.12.2', 'MeatballCraft', 1), worldName});
+  const trees = [made('a', undefined), made('b', 'Skyblock'), made('c', 'Base'), made('d', 'Skyblock'), made('e', null)];
+  assert.deepEqual(worldChoices(trees), ['Base', 'Skyblock', NO_WORLD]);
+  assert.deepEqual(worldChoices([made('a', 'Base')]), []);
+  assert.deepEqual(treesOfWorld(trees, 'Skyblock').map(entry => entry.id), ['b', 'd']);
+  assert.deepEqual(treesOfWorld(trees, NO_WORLD).map(entry => entry.id), ['a', 'e']);
+  assert.equal(treesOfWorld(trees, null).length, 5);
 });

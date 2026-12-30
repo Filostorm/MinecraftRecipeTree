@@ -53,6 +53,24 @@ export function groupTreesByPack<Dataset extends PackDescriptor>(
   return {packTrees, otherPacks: [...others.values()]};
 }
 
+/** Trees made on the website or before worlds were named. */
+export const NO_WORLD = '';
+
+/** Every world the trees were made in, by name; empty when there is nothing to choose between. */
+export function worldChoices(trees: readonly SyncedTreeSummary[]): string[] {
+  const names = [...new Set(trees.map(tree => tree.worldName ?? NO_WORLD))];
+  if (names.length < 2) return [];
+  return names.sort((left, right) =>
+    left === NO_WORLD ? 1 : right === NO_WORLD ? -1 : left.localeCompare(right));
+}
+
+export function treesOfWorld(
+  trees: readonly SyncedTreeSummary[],
+  world: string | null,
+): readonly SyncedTreeSummary[] {
+  return world === null ? trees : trees.filter(tree => (tree.worldName ?? NO_WORLD) === world);
+}
+
 /** "item|minecraft:sticky_piston" -> "Sticky Piston", for items whose pack is not loaded. */
 export function itemLabelFromKey(itemKey: string): string {
   const id = itemKey.split('|')[1] ?? itemKey;

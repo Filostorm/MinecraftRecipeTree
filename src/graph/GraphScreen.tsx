@@ -113,6 +113,8 @@ import {
 } from './graphSession';
 import {exportPortableTree, type PortableRecipeTree} from './portableTree';
 import {pickPortableTreeFile, sharePortableTree} from './portableTreeTransfer';
+import {createSharedTreeLink} from './sharedTreeRequests';
+import {shareLink} from './shareLink';
 import {TreeShareModal} from './TreeShareModal';
 import {catalystOverride} from './resourceIdentity';
 import {LostBranchesModal} from './LostBranchesModal';
@@ -2246,6 +2248,11 @@ export function GraphScreen({
     return sharePortableTree(`${rootExportName}-tree.mrtree.json`, json);
   }, [portableTreeJson, rootExportName]);
 
+  const shareCurrentTreeLink = useCallback(async () => {
+    const url = await createSharedTreeLink(await portableTreeJson());
+    return {url, message: await shareLink(url)};
+  }, [portableTreeJson]);
+
   const importTree = useCallback(
     async (raw: string) => {
       await onImportTree(raw);
@@ -2922,6 +2929,7 @@ export function GraphScreen({
       interfaceZoom={interfaceZoom}
       onClose={closeTreeShare}
       onShare={shareCurrentTree}
+      onShareLink={shareCurrentTreeLink}
       onImport={importTree}
       onChooseFile={pickPortableTreeFile}
     />

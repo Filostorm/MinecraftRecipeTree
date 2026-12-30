@@ -6,8 +6,7 @@ import type {DatasetDescriptor} from '../data/datasetCatalog';
 import {theme} from '../theme';
 import {type LinkedSyncDevice, useTreeSync} from './TreeSyncContext';
 import {syncStyles as styles} from './syncStyles';
-import {worldLabel} from './syncWorlds';
-import {groupTreesByPack, itemLabelFromKey} from './treePacks';
+import {NO_WORLD, groupTreesByPack, itemLabelFromKey, treesOfWorld, worldChoices} from './treePacks';
 import type {SyncedTreeSummary, TreeSyncState} from './treeSyncEngine';
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -51,6 +50,7 @@ export function AccountSyncSection({onOpenTree, onSyncWorld}: {
   const catalog = useDatasetCatalog();
   const [showAllTrees, setShowAllTrees] = useState(false);
   const [expandedPacks, setExpandedPacks] = useState<ReadonlySet<string>>(new Set());
+  const [chosenWorld, setChosenWorld] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [devices, setDevices] = useState<LinkedSyncDevice[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,9 +84,12 @@ export function AccountSyncSection({onOpenTree, onSyncWorld}: {
   };
 
   const datasets = catalog.state.status === 'loading' ? NO_DATASETS : catalog.state.datasets;
+  const worlds = useMemo(() => worldChoices(sync.state.trees), [sync.state.trees]);
+  // The last tree of a chosen world can go away on another device.
+  const world = chosenWorld !== null && worlds.includes(chosenWorld) ? chosenWorld : null;
   const {packTrees, otherPacks} = useMemo(
-    () => groupTreesByPack(sync.state.trees, data.descriptor, datasets),
-    [data.descriptor, datasets, sync.state.trees],
+    () => groupTreesByPack(treesOfWorld(sync.state.trees, world), data.descriptor, datasets),
+    [data.descriptor, datasets, sync.state.trees, world],
   );
 
   const syncWorldButton = onSyncWorld && (
@@ -112,15 +115,13 @@ export function AccountSyncSection({onOpenTree, onSyncWorld}: {
   const shownTrees = showAllTrees ? packTrees : packTrees.slice(0, VISIBLE_TREES);
   const problem = sync.state.status === 'error' || sync.state.status === 'offline' || sync.state.atLimit;
 
-  const worldNames = new Map(sync.worlds.map(world => [world.id, worldLabel(world)]));
-
   const treeRow = (tree: SyncedTreeSummary, name: string, dataset: DatasetDescriptor | null) => (
     <View key={tree.id} style={styles.row}>
       <View style={styles.grow}>
         <Text style={styles.rowTitle} numberOfLines={1}>{name}</Text>
         <Text style={styles.rowDetail} numberOfLines={1}>
           {SOURCE_LABELS[tree.source] ?? tree.source} · {relativeTime(tree.updatedAt)}
-          {tree.worldId && worldNames.has(tree.worldId) ? ` · ${worldNames.get(tree.worldId)}` : ''}
+          {tree.worldName ? ` · ${tree.worldName}` : ''}
         </Text>
       </View>
       {confirmDelete === tree.id ? (
@@ -217,9 +218,32 @@ export function AccountSyncSection({onOpenTree, onSyncWorld}: {
         </View>
       )}
 
+      {worlds.length > 0 && (
+        <View style={styles.actions} accessibilityRole="radiogroup" accessibilityLabel="Show trees from">
+          {[null, ...worlds].map(name => {
+            const chosen = name === world;
+            const label = name === null ? 'All worlds' : name === NO_WORLD ? 'No world' : name;
+            return (
+              <TouchableOpacity
+                key={name ?? '*'}
+                accessibilityRole="radio"
+                accessibilityState={{checked: chosen}}
+                accessibilityLabel={label}
+                style={[styles.button, chosen && styles.primaryButton]}
+                onPress={() => setChosenWorld(name)}>
+                <Text numberOfLines={1} style={chosen ? styles.primaryText : styles.buttonText}>{label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
       <Text style={styles.label}>TREES FOR {data.descriptor.displayName.toUpperCase()}</Text>
       {packTrees.length === 0 ? (
-        <Text style={styles.help}>No synced trees for this pack yet. Build a tree and it appears here.</Text>
+        <Text style={styles.help}>
+          {world === null
+            ? 'No synced trees for this pack yet. Build a tree and it appears here.'
+            : 'No trees for this pack from that world.'}
+        </Text>
       ) : (
         shownTrees.map(tree => treeRow(tree, data.itemsByKey.get(tree.rootKey)?.n ?? itemLabelFromKey(tree.rootKey), data.descriptor))
       )}

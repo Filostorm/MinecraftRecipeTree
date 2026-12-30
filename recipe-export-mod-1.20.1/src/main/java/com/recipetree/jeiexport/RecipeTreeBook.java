@@ -1,5 +1,7 @@
 package com.recipetree.jeiexport;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -24,7 +26,7 @@ final class RecipeTreeBook {
     private static final ForgeConfigSpec.BooleanValue SPAWN_BOOK;
     static {
         var builder = new ForgeConfigSpec.Builder();
-        SPAWN_BOOK = builder.comment("Give the first player a Recipe Tree guide in newly created singleplayer worlds.")
+        SPAWN_BOOK = builder.comment(text("book.config"))
                 .define("recipe_tree.spawnBookInNewWorlds", true);
         CONFIG_SPEC = builder.build();
     }
@@ -88,14 +90,14 @@ final class RecipeTreeBook {
         ItemStack book = new ItemStack(Items.WRITTEN_BOOK);
         CompoundTag tag = book.getOrCreateTag();
         tag.putBoolean(MARKER, true);
-        tag.putString("title", "Recipe Tree Book");
+        tag.putString("title", text("book.title"));
         tag.putString("author", "Filostorm");
         tag.putBoolean("resolved", true);
         ListTag pages = new ListTag();
         pages.add(StringTag.valueOf(Component.Serializer.toJson(Component.literal(
-                "Recipe Tree\n\nRight-click to reopen this world's latest tree.\n\nHover an item in JEI or your inventory and press G to start a tree."))));
+                text("book.page_1")))));
         pages.add(StringTag.valueOf(Component.Serializer.toJson(Component.literal(
-                "Planner controls\n\nDrag: pan\nWheel: zoom or change amount/alternative\nR: reusable input\n\nImport / Export: history, snapshots, JSON files and pack exports."))));
+                text("book.page_2")))));
         tag.put("pages", pages);
         return book;
     }

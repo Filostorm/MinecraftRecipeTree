@@ -49,6 +49,7 @@ public class RecipeTreeSyncTest {
 
         private final Map<String, Row> trees = new LinkedHashMap<String, Row>();
         private final List<String> requests = new ArrayList<String>();
+        private final Map<String, String> worldNames = new LinkedHashMap<String, String>();
         private long revision;
         private boolean online = true;
         private String token = "mrtd_valid";
@@ -86,6 +87,9 @@ public class RecipeTreeSyncTest {
                     result.addProperty("status", "limit");
                 } else if ((current == null ? 0 : current.revision) == base) {
                     trees.put(id, new Row(++revision, change.getAsJsonObject("document")));
+                    if (change.has("worldName")) {
+                        worldNames.putIfAbsent(id, change.get("worldName").getAsString());
+                    }
                     result.addProperty("status", "saved");
                     result.addProperty("revision", revision);
                 } else {
@@ -103,13 +107,14 @@ public class RecipeTreeSyncTest {
             trees.put(id, new Row(++revision, document));
         }
 
-        private static JsonObject record(String id, Row row) {
+        private JsonObject record(String id, Row row) {
             JsonObject record = new JsonObject();
             record.addProperty("id", id);
             record.addProperty("revision", row.revision);
             record.addProperty("deleted", row.document == null);
             record.addProperty("updatedAt", 1_000_000L);
             record.add("document", row.document == null ? JsonNull.INSTANCE : row.document);
+            if (worldNames.containsKey(id)) record.addProperty("worldName", worldNames.get(id));
             return record;
         }
 
@@ -143,12 +148,12 @@ public class RecipeTreeSyncTest {
     private RecipeTreeSync linked(Account account, String name, String world) {
         RecipeTreeSync sync = install(account, name);
         link(sync);
-        sync.setActiveWorld(world);
+        sync.setActiveWorld(world, "Name of " + world);
         return sync;
     }
 
     private static final RecipeTreeSync.World WORLD =
-            new RecipeTreeSync.World("world-1", "BCDFG-23456", null);
+            new RecipeTreeSync.World("world-1", "BCDFG-23456");
 
     private static void link(RecipeTreeSync sync) {
         sync.connect(WORLD, "mrtd_valid");
@@ -183,7 +188,6 @@ public class RecipeTreeSyncTest {
         link(sync);
         assertTrue(sync.linked());
         assertEquals("BCDFG-23456", sync.status().code());
-        assertNull(sync.status().worldName());
         assertEquals("BCDFG-23456", install(account, "a").status().code());
         assertTrue(install(account, "a").linked());
     }
@@ -200,9 +204,8 @@ public class RecipeTreeSyncTest {
         assertEquals("the same code follows the same trees", before, sync.linkId());
         sync.noteLocal("tree-1", piston);
         assertEquals(0, sync.status().pending());
-        sync.connect(new RecipeTreeSync.World("world-2", "CDFGH-34567", "Skyblock"), account.token);
+        sync.connect(new RecipeTreeSync.World("world-2", "CDFGH-34567"), account.token);
         assertTrue(before != sync.linkId());
-        assertEquals("Skyblock", sync.status().worldName());
         sync.noteLocal("tree-1", piston);
         assertEquals("another code has none of these trees yet", 1, sync.status().pending());
     }
@@ -225,9 +228,9 @@ public class RecipeTreeSyncTest {
         assertEquals(1, incoming.size());
         assertEquals("tree-1", incoming.get(0).id());
         assertTrue(laptop.takeIncoming().isEmpty());
-        laptop.setActiveWorld("singleplayer:beta");
+        laptop.setActiveWorld("singleplayer:beta", "Name of singleplayer:beta");
         assertEquals("a second world of the pack receives it too", 1, laptop.takeIncoming().size());
-        desktop.setActiveWorld("singleplayer:two");
+        desktop.setActiveWorld("singleplayer:two", "Name of singleplayer:two");
         assertEquals("so does another world on the install that built it", 1, desktop.takeIncoming().size());
     }
 
@@ -298,14 +301,14 @@ public class RecipeTreeSyncTest {
         JsonObject first = tree("item|minecraft:piston", "crafting|piston");
         sync.noteLocal("tree-1", first);
         sync.sync();
-        sync.setActiveWorld("singleplayer:two");
+        sync.setActiveWorld("singleplayer:two", "Name of singleplayer:two");
         RecipeTreeSync.Incoming copy = sync.takeIncoming().get(0);
         sync.noteApplied(copy.id(), copy.document());
-        sync.setActiveWorld("singleplayer:one");
+        sync.setActiveWorld("singleplayer:one", "Name of singleplayer:one");
         sync.noteLocal("tree-1", tree("item|minecraft:piston", "crafting|better"));
         sync.sync();
         // World two still holds revision 1. Reporting it unchanged must not send it anywhere.
-        sync.setActiveWorld("singleplayer:two");
+        sync.setActiveWorld("singleplayer:two", "Name of singleplayer:two");
         sync.noteLocal("tree-1", first);
         assertEquals(0, sync.status().pending());
         assertEquals("crafting|better", recipe(account, "tree-1"));
@@ -323,7 +326,7 @@ public class RecipeTreeSyncTest {
         assertEquals(1, sync.status().pending());
 
         RecipeTreeSync restarted = install(account, "a");
-        restarted.setActiveWorld("singleplayer:one");
+        restarted.setActiveWorld("singleplayer:one", "Name of singleplayer:one");
         assertEquals(1, restarted.status().pending());
         account.online = true;
         restarted.sync();
@@ -372,7 +375,7 @@ public class RecipeTreeSyncTest {
         // Linking again uploads what was waiting.
         account.token = "mrtd_valid";
         link(sync);
-        sync.setActiveWorld("singleplayer:one");
+        sync.setActiveWorld("singleplayer:one", "Name of singleplayer:one");
         sync.sync();
         assertEquals("crafting|piston", recipe(account, "tree-1"));
     }
@@ -452,5 +455,23 @@ public class RecipeTreeSyncTest {
     private static String recipe(Account account, String id) {
         return account.trees.get(id).document.getAsJsonArray("selections").get(0).getAsJsonObject()
                 .getAsJsonObject("source").get("recipeKey").getAsString();
+    }
+
+    @Test public void everyTreeCarriesTheNameOfTheWorldItWasMadeIn() {
+        Account account = new Account();
+        RecipeTreeSync desktop = linked(account, "desktop", "save:one");
+        desktop.noteLocal("tree-1", tree("item|minecraft:piston", "crafting|piston"));
+        assertEquals("Name of save:one", desktop.worldOf("tree-1"));
+        desktop.sync();
+        assertEquals("Name of save:one", account.worldNames.get("tree-1"));
+
+        RecipeTreeSync laptop = linked(account, "laptop", "save:two");
+        laptop.sync();
+        assertEquals("Name of save:one", laptop.worldOf("tree-1"));
+        laptop.noteLocal("tree-1", tree("item|minecraft:piston", "crafting|sticky"));
+        laptop.sync();
+        assertEquals("an edit elsewhere does not move the tree", "Name of save:one", laptop.worldOf("tree-1"));
+        assertNull(laptop.worldOf("tree-2"));
+        assertNull(laptop.worldOf(null));
     }
 }

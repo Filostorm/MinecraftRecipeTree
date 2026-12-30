@@ -1,5 +1,7 @@
 package com.recipetree.jeiexport;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -64,9 +66,9 @@ final class ExportPacing {
     static String label(int speed) {
         requireValidSpeed(speed);
         return switch (speed) {
-            case SLOW -> "smooth";
-            case LEGACY -> "normal";
-            case TURBO -> "fast";
+            case SLOW -> text("export.speed_smooth");
+            case LEGACY -> text("export.speed_normal");
+            case TURBO -> text("export.speed_fast");
             default -> throw new IllegalStateException("Validated export speed was not labeled: " + speed);
         };
     }

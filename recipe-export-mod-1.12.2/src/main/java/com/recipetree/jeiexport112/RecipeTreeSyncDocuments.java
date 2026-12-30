@@ -141,17 +141,13 @@ final class RecipeTreeSyncDocuments {
             readRoot(document, 0, roots, selections);
         }
         if (selections.size() > MAX_SELECTIONS) throw new IllegalArgumentException("Too many selections");
-        int deepest = 0;
-        for (RecipeTreeProgress.RecipeHistorySelection selection : selections) {
-            deepest = Math.max(deepest, selection.getPath().size());
-        }
         RecipeTreeProgress.RecipeHistoryRoot primary = roots.get(0);
         return new RecipeTreeProgress.RecipeHistoryEntry(
                 primary.getIngredientIdentity(),
                 primary.getRecipeIdentity(),
                 primary.getAmount(),
                 false,
-                1 + deepest,
+                0,
                 roots,
                 selections,
                 false,

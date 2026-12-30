@@ -37,7 +37,7 @@ public class RecipeTreeTransferTest {
                 + "\"source\":{\"kind\":\"recipe\",\"recipeKey\":\"test:root\"}}]}";
 
         RecipeTreeProgress.RecipeHistoryEntry entry =
-                RecipeTreeTransfer.fromJson(json, bridge());
+                RecipeTreeTransfer.read(json, bridge()).entry;
 
         assertEquals(key, entry.getItemIdentity());
         assertEquals(12, entry.getAmount());
@@ -51,7 +51,7 @@ public class RecipeTreeTransferTest {
     public void incompatiblePortableTreeIsRejectedExplicitly() {
         String json = "{\"format\":\"minecraft-recipe-tree\",\"version\":2}";
         IOException error = assertThrows(IOException.class,
-                () -> RecipeTreeTransfer.fromJson(json, bridge()));
+                () -> RecipeTreeTransfer.read(json, bridge()));
         assertEquals("version must be 1", error.getMessage());
     }
 

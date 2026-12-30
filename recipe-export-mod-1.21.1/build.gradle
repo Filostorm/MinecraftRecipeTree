@@ -13,6 +13,12 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+// The mod's wording and the code every Minecraft version shares.
+sourceSets.main {
+    java.srcDir '../recipe-export-mod-shared/src/main/java'
+    resources.srcDir '../recipe-export-mod-shared/src/main/resources'
+}
+
 repositories {
     mavenCentral()
     maven {

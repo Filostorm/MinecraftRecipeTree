@@ -19,6 +19,12 @@ java {
     targetCompatibility = JavaVersion.VERSION_1_8
 }
 
+// The mod's wording and the code every Minecraft version shares.
+sourceSets.main {
+    java.srcDir("../recipe-export-mod-shared/src/main/java")
+    resources.srcDir("../recipe-export-mod-shared/src/main/resources")
+}
+
 minecraft {
     mcVersion.set("1.12.2")
     username.set("JEIExporter")

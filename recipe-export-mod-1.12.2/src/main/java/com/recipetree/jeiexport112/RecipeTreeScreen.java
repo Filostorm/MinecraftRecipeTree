@@ -4,6 +4,8 @@ import com.google.common.base.Predicate;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import com.recipetree.share.PackZip;
+import com.recipetree.share.TreeLinks;
 import mezz.jei.api.IJeiRuntime;
 import mezz.jei.api.IRecipeRegistry;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
@@ -14,13 +16,15 @@ import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.gui.GuiYesNo;
-import net.minecraft.client.gui.GuiYesNoCallback;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.gui.inventory.GuiInventory;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.fml.common.Loader;
 import org.lwjgl.BufferUtils;
@@ -30,7 +34,6 @@ import org.lwjgl.opengl.GL11;
 
 import java.awt.Desktop;
 import java.io.IOException;
-import java.io.Writer;
 import java.math.BigDecimal;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
@@ -46,11 +49,18 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+
+import static com.recipetree.text.RecipeTreeText.counted;
+import static com.recipetree.text.RecipeTreeText.onOff;
+import static com.recipetree.text.RecipeTreeText.text;
 
 /** Live, lazy JEI/HEI recipe planner for Minecraft 1.12.2. */
 public final class RecipeTreeScreen extends GuiScreen {
@@ -60,9 +70,7 @@ public final class RecipeTreeScreen extends GuiScreen {
     static final int MAX_AVAILABILITY_CHECKS_PER_FRAME = 16;
     static final int PAN_OVERVIEW_MARGIN = 6;
     static final int MAX_NATIVE_BUTTON_WIDTH = 200;
-    private static final int SHARE_DIALOG_HORIZONTAL_PADDING = 28;
-    private static final int SHARE_DIALOG_BUTTON_GAP = 6;
-    private static final int SHARE_DIALOG_DONE_WIDTH = 70;
+    private static final String SHARE_FILE_SUFFIX = ".mrtree.json";
     private static final int PANEL_MARGIN = 8;
     private static final int TOOLBAR_BUTTON_HEIGHT = 20;
     private static final int TREE_NODE_GAP = 12;
@@ -84,6 +92,14 @@ public final class RecipeTreeScreen extends GuiScreen {
     private static final float LARGE_TREE_ZOOM = 0.5F;
     private static final float MAX_ZOOM = 2.25F;
     private static final Gson SHARE_GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    /** The clock's strokes: left, top, right and bottom of each. */
+    private static final int[][] CLOCK = {
+            {5, 0, 11, 1}, {3, 1, 5, 2}, {11, 1, 13, 2}, {2, 2, 3, 4}, {13, 2, 14, 4}, {1, 4, 2, 6},
+            {14, 4, 15, 6}, {0, 6, 1, 10}, {15, 6, 16, 10}, {1, 10, 2, 12}, {14, 10, 15, 12},
+            {2, 12, 3, 14}, {13, 12, 14, 14}, {3, 14, 5, 15}, {11, 14, 13, 15}, {5, 15, 11, 16},
+            {7, 4, 9, 9}, {8, 8, 12, 10}
+    };
 
     private static final int BUTTON_PREVIOUS = 1;
     private static final int BUTTON_HISTORY = 2;
@@ -143,6 +159,7 @@ public final class RecipeTreeScreen extends GuiScreen {
     private GuiButton previousButton;
     private GuiButton nextButton;
     private GuiButton modeButton;
+    private GuiButton historyButton;
     private GuiButton recipeBookButton;
 
     private float treeZoom = 1.0F;
@@ -289,10 +306,11 @@ public final class RecipeTreeScreen extends GuiScreen {
         int toolbarRight = panelRight - 12;
         ToolbarFlow flow = new ToolbarFlow(toolbarLeft, toolbarRight, panelTop + 30);
         previousButton = addFlowButton(flow, BUTTON_PREVIOUS, 22, "<");
-        buttonList.add(new ClockButton(BUTTON_HISTORY, flow.take(22), flow.getRowY()));
-        flow.advance(22);
+        ToolbarPlacement placement = flow.place(22);
+        historyButton = new ClockButton(BUTTON_HISTORY, placement.left, placement.top);
+        buttonList.add(historyButton);
         nextButton = addFlowButton(flow, BUTTON_NEXT, 22, ">");
-        addFlowButton(flow, BUTTON_OPEN_JEI, 82, "Open in XEI");
+        addFlowButton(flow, BUTTON_OPEN_JEI, 82, text("common.open_jei"));
 
         ToolbarPlacement amountPlacement = flow.place(92);
         amountField = new GuiTextField(40, fontRenderer,
@@ -307,9 +325,11 @@ public final class RecipeTreeScreen extends GuiScreen {
         amountField.setText(Long.toString(primaryAmount()));
 
         modeButton = addFlowButton(flow, BUTTON_MODE, 72, "");
-        addFlowButton(flow, BUTTON_TRANSFER, 88, "Import/Export");
-        addFlowButton(flow, BUTTON_CENTER, 54, "Center");
-        recipeBookButton = addFlowButton(flow, BUTTON_RECIPE_BOOK, 96, "");
+        addFlowButton(flow, BUTTON_TRANSFER, 100, text("toolbar.transfer"));
+        addFlowButton(flow, BUTTON_CENTER, 54, text("toolbar.center"));
+        placement = flow.place(22);
+        recipeBookButton = new BookButton(BUTTON_RECIPE_BOOK, placement.left, placement.top);
+        buttonList.add(recipeBookButton);
         updateButtonLabels();
 
         treeLeft = panelLeft + 10;
@@ -328,10 +348,7 @@ public final class RecipeTreeScreen extends GuiScreen {
     }
 
     private void updateButtonLabels() {
-        if (modeButton != null) modeButton.displayString = compactMode ? "Details" : "Compact";
-        if (recipeBookButton != null) {
-            recipeBookButton.displayString = "Recipe book" + (recipeBookMode ? " ON" : "");
-        }
+        if (modeButton != null) modeButton.displayString = text(compactMode ? "toolbar.details" : "toolbar.compact");
         if (previousButton != null) previousButton.enabled = historyIndex > 0;
         if (nextButton != null) nextButton.enabled = historyIndex + 1 < history.size();
     }
@@ -343,7 +360,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                 navigateHistory(-1);
                 break;
             case BUTTON_HISTORY:
-                mc.displayGuiScreen(new HistorySelectorScreen(this, this));
+                mc.displayGuiScreen(new HistorySelectorScreen());
                 break;
             case BUTTON_NEXT:
                 navigateHistory(1);
@@ -359,7 +376,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                 commitHistory(false);
                 break;
             case BUTTON_TRANSFER:
-                mc.displayGuiScreen(new TreeTransferScreen(this));
+                mc.displayGuiScreen(new TransferScreen());
                 break;
             case BUTTON_CENTER:
                 centerTree();
@@ -369,9 +386,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                 progress.setRecipeBookMode(recipeBookMode);
                 invalidateLayout();
                 updateButtonLabels();
-                status = recipeBookMode
-                        ? "Discovered branches collapsed"
-                        : "All branches shown";
+                status = text(recipeBookMode ? "tree.only_discovered" : "tree.all_recipes");
                 break;
             default:
                 break;
@@ -394,7 +409,7 @@ public final class RecipeTreeScreen extends GuiScreen {
         safeRenderIngredient(target, panelLeft + 12, panelTop + 10, "screen-header");
         fontRenderer.drawString(target.getDisplayName(), panelLeft + 34, panelTop + 14,
                 0xFFF3F3F3);
-        fontRenderer.drawString("AMT", amountField.x - 28, amountField.y + 6, 0xFF9BAA9A);
+        fontRenderer.drawString(text("toolbar.amount"), amountField.x - 28, amountField.y + 6, 0xFF9BAA9A);
         if (model.getPrimaryRoot() != null && model.getPrimaryRoot().getRecipe() != null) {
             String type = model.getPrimaryRoot().getRecipe().getCategoryTitle();
             fontRenderer.drawString(type, panelRight - 12 - fontRenderer.getStringWidth(type),
@@ -416,6 +431,11 @@ public final class RecipeTreeScreen extends GuiScreen {
                 && drawNativeIngredientTooltip(mouseX, mouseY);
         if (!nativeContentHovered) {
             drawNodeTooltip(mouseX, mouseY);
+        }
+        if (historyButton.isMouseOver()) {
+            drawHoveringText(text("toolbar.history"), mouseX, mouseY);
+        } else if (recipeBookButton.isMouseOver()) {
+            drawHoveringText(text("toolbar.book", "state", onOff(recipeBookMode)), mouseX, mouseY);
         }
     }
 
@@ -799,7 +819,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                     0x99000000);
             Gui.drawRect(buttonLeft, top, buttonRight, top + 20,
                     hovered ? 0xFF61745F : 0xFF4A584A);
-            String label = "Use byproducts: " + (useByproducts ? "ON" : "OFF");
+            String label = text("panel.use_byproducts", "state", onOff(useByproducts));
             fontRenderer.drawString(label,
                     buttonLeft + (buttonRight - buttonLeft
                             - fontRenderer.getStringWidth(label)) / 2,
@@ -896,24 +916,23 @@ public final class RecipeTreeScreen extends GuiScreen {
             int alternativeCount,
             boolean hasInputRecipes) {
         List<String> lines = new ArrayList<String>();
-        lines.add("Required: " + required);
-        if (discovered) lines.add("Discovered");
+        lines.add(text("panel.required", "amount", required));
+        if (discovered) lines.add(text("panel.discovered"));
         if (alternativeCount > 1) {
-            lines.add("Scroll to change item " + (alternativeIndex + 1)
-                    + " / " + alternativeCount);
-            lines.add("Middle click: choose from a grid");
+            lines.add(text("panel.change_item", "n", alternativeIndex + 1, "total", alternativeCount));
+            lines.add(text("panel.middle_click"));
         }
-        lines.add(hasInputRecipes ? "Left click: select input recipe" : "No recipes");
-        lines.add("Right click: view recipes using this item");
+        lines.add(text(hasInputRecipes ? "panel.left_click" : "common.no_recipes"));
+        lines.add(text("panel.right_click"));
         return lines;
     }
 
     static String reusableToggleLabel(boolean reusable) {
-        return reusable ? "Reusable input: ON (R)" : "Reusable input: OFF (R)";
+        return text("panel.reusable", "state", onOff(reusable));
     }
 
     static String pickerReusableLabel(boolean reusable) {
-        return reusable ? "Reusable: ON" : "Reusable: OFF";
+        return text("picker.reusable", "state", onOff(reusable));
     }
 
     private void drawProcesses(
@@ -1021,9 +1040,7 @@ public final class RecipeTreeScreen extends GuiScreen {
         if (mouseButton == 0 && byproductsToggleHitbox != null
                 && byproductsToggleHitbox.contains(mouseX, mouseY)) {
             useByproducts = !useByproducts;
-            status = useByproducts
-                    ? "Byproducts reduce required materials"
-                    : "Byproducts shown without reducing materials";
+            status = text(useByproducts ? "tree.byproducts_on" : "tree.byproducts_off");
             return;
         }
         if (mouseButton == 1 && pointInsideViewport(mouseX, mouseY,
@@ -1183,7 +1200,7 @@ public final class RecipeTreeScreen extends GuiScreen {
 
     private void toggleReusableNode(RecipeTreeModel.Node node) {
         boolean reusable = model.toggleReusableInput(node);
-        status = reusable ? "Input marked reusable" : "Input counted as consumed";
+        status = text(reusable ? "tree.reusable_on" : "tree.reusable_off");
         invalidateLayout();
         commitHistory(false);
     }
@@ -1215,11 +1232,10 @@ public final class RecipeTreeScreen extends GuiScreen {
         seenSyncUpdates = version;
         if (outcome.replacement != null) {
             outcome.replacement.seenSyncUpdates = version;
-            outcome.replacement.status = "Updated from another device";
+            outcome.replacement.status = text("tree.updated_elsewhere");
             mc.displayGuiScreen(outcome.replacement);
         } else if (outcome.added > 0) {
-            status = outcome.added + (outcome.added == 1 ? " tree" : " trees")
-                    + " synced from another device. Open History to view.";
+            status = counted("tree.synced", outcome.added);
             updateButtonLabels();
         }
     }
@@ -1292,7 +1308,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                             MAX_LAYOUT_NODES));
         } catch (RuntimeException error) {
             logRenderFailure("tree-layout", error);
-            status = "Tree layout failed; showing starting items only (see the log)";
+            status = text("tree.layout_failed");
             layout = RecipeTreeLayout.layout(
                     model.getRoots(),
                     new RecipeTreeLayout.Adapter<RecipeTreeModel.Node>() {
@@ -1332,8 +1348,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                                 + "the visible graph is truncated but model totals remain intact",
                         MAX_LAYOUT_NODES);
             }
-            status = "Visible tree limited to " + MAX_LAYOUT_NODES
-                    + " nodes; totals still use the full model";
+            status = text("tree.node_limit", "n", MAX_LAYOUT_NODES);
         }
         return result;
     }
@@ -1459,20 +1474,22 @@ public final class RecipeTreeScreen extends GuiScreen {
                 : history.isEmpty() ? null : history.get(history.size() - 1);
         persistHistory(lastViewed);
         updateButtonLabels();
-        status = "Deleted history item";
+        status = text("tree.deleted");
     }
 
-    private void openHistoryEntry(int index) {
+    /** False when this pack can no longer show that tree. */
+    private boolean openHistoryEntry(int index) {
         RecipeTreeProgress.RecipeHistoryEntry entry = history.get(index);
         RecipeTreeModel restored = RecipeTreeModel.restore(bridge, progress, entry);
         if (restored == null) {
-            status = "That history tree is unavailable in this pack";
-            return;
+            status = text("tree.unavailable");
+            return false;
         }
         persistHistory(entry);
         // Recording local changes can give entries account IDs; the new screen copies the result.
         RecipeTreeScreen replacement = restoredScreen(bridge, restored, history.get(index), history, index);
         mc.displayGuiScreen(replacement);
+        return true;
     }
 
     /**
@@ -1653,6 +1670,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                         descriptor.withSnapshot(history.get(existing).isSnapshot());
                 if (existing == historyIndex) {
                     RecipeTreeModel rebuilt = RecipeTreeModel.restore(bridge, progress, updated);
+                    if (rebuilt != null) updated = updated.withNodeCount(rebuilt.nodeCount());
                     if (rebuilt == null) {
                         // The newer version cannot be shown here, so the tree on screen stays a
                         // local tree and the newer version is listed beside it.
@@ -1703,35 +1721,12 @@ public final class RecipeTreeScreen extends GuiScreen {
         return Loader.instance().getConfigDir().toPath().resolve("recipe-tree-shares");
     }
 
-    private String currentPortableShareJson() {
-        return portableShareJson(model.primaryHistoryEntry(compactMode, true), new Date());
-    }
-
-    private void shareCurrentTree(GuiScreen returnScreen) {
-        Path directory = shareDirectory();
-        String timestamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
-        RecipeTreeProgress.RecipeHistoryEntry exported =
-                model.primaryHistoryEntry(compactMode, true);
-        String rootName = exported.getRoots().isEmpty()
-                ? exported.getItemIdentity()
-                : exported.getRoots().get(0).getIngredientName();
-        Path destination = directory.resolve(
-                safeShareFileStem(rootName) + "-" + timestamp + ".mrtree.json");
-        try {
-            String json = portableShareJson(exported, new Date());
-            Files.createDirectories(directory);
-            try (Writer writer = Files.newBufferedWriter(destination, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-                writer.write(json);
-            }
-            setClipboardString(json);
-            mc.displayGuiScreen(new ShareInstructionsScreen(returnScreen, destination, json));
-        } catch (IOException error) {
-            JeiExportMod.LOGGER.error(
-                    "[jeiexport] Could not create the requested recipe-tree history share file {}",
-                    destination, error);
-            status = "Could not create share file; see the log";
-        }
+    /** The tree of the main starting item, as the website, the app and the other versions read it. */
+    private String sharedTreeJson() {
+        RecipeTreeProgress.RecipeHistoryEntry entry = model.primaryHistoryEntry(compactMode, true);
+        JsonObject document = RecipeTreeSyncDocuments.toPortable(
+                entry, RecipeTreeSyncClient.currentPack(), Instant.now().toString());
+        return document == null ? portableShareJson(entry, new Date()) : SHARE_GSON.toJson(document);
     }
 
     static String safeShareFileStem(String value) {
@@ -1753,12 +1748,6 @@ public final class RecipeTreeScreen extends GuiScreen {
             result.deleteCharAt(result.length() - 1);
         }
         return result.length() == 0 ? "recipe-tree" : result.toString();
-    }
-
-    static int shareDialogActionWidth(int dialogWidth) {
-        int available = dialogWidth - SHARE_DIALOG_HORIZONTAL_PADDING
-                - SHARE_DIALOG_DONE_WIDTH - SHARE_DIALOG_BUTTON_GAP * 2;
-        return Math.min(MAX_NATIVE_BUTTON_WIDTH, Math.max(104, available / 2));
     }
 
     static String portableShareJson(
@@ -1789,64 +1778,39 @@ public final class RecipeTreeScreen extends GuiScreen {
         return SHARE_GSON.toJson(envelope);
     }
 
-    private void openShareFolder(Path file) {
-        Path folder = file == null ? null : file.toAbsolutePath().getParent();
-        openFolder(folder);
-    }
-
-    private void openFolder(Path folder) {
-        if (folder == null) {
-            JeiExportMod.LOGGER.error(
-                    "[jeiexport] Cannot open the recipe-tree share folder because its path is null");
-            status = "Could not locate the share folder; see the log";
-            return;
-        }
-        if (!Desktop.isDesktopSupported()
-                || !Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-            JeiExportMod.LOGGER.warn(
-                    "[jeiexport] This desktop does not support opening the recipe-tree share "
-                            + "folder {} from Minecraft",
-                    folder);
-            status = "This desktop cannot open folders from Minecraft";
-            return;
-        }
+    /** Shows a folder in the computer's file manager. False when that is not possible. */
+    private static boolean openFolder(Path folder) {
         try {
-            Desktop.getDesktop().open(folder.toFile());
+            Files.createDirectories(folder);
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                Desktop.getDesktop().open(folder.toFile());
+                return true;
+            }
+            JeiExportMod.LOGGER.warn("[jeiexport] This desktop cannot open {} from Minecraft", folder);
         } catch (IOException | RuntimeException error) {
-            JeiExportMod.LOGGER.error(
-                    "[jeiexport] Could not open the recipe-tree share folder {}",
-                    folder, error);
-            status = "Could not open the share folder; see the log";
+            JeiExportMod.LOGGER.error("[jeiexport] Could not open the folder {}", folder, error);
         }
+        return false;
     }
 
-    private void openShareDirectory() {
-        Path directory = shareDirectory();
+    /** Opens a tree given as JSON. Returns what went wrong, or an empty text. */
+    private String importTree(String json, String imported) {
         try {
-            Files.createDirectories(directory);
-            openFolder(directory);
-        } catch (IOException error) {
-            JeiExportMod.LOGGER.error(
-                    "[jeiexport] Could not prepare the recipe-tree import/export folder {}",
-                    directory, error);
-            status = "Could not prepare the import/export folder; see the log";
+            RecipeTreeTransfer.Imported tree = RecipeTreeTransfer.read(json, bridge);
+            return openImportedTree(tree.entry, tree.skipped == 0 ? imported
+                    : counted("transfer.imported_skipped", tree.skipped, "imported", imported));
+        } catch (IOException | RuntimeException error) {
+            JeiExportMod.LOGGER.error("[jeiexport] Could not import the recipe tree", error);
+            return text("transfer.import_failed", "reason", error.getMessage());
         }
     }
 
-    private void openImportedTree(
-            RecipeTreeProgress.RecipeHistoryEntry entry,
-            String source) {
+    private String openImportedTree(RecipeTreeProgress.RecipeHistoryEntry entry, String opened) {
         RecipeTreeModel restored = RecipeTreeModel.restore(bridge, progress, entry);
-        if (restored == null) {
-            JeiExportMod.LOGGER.error(
-                    "[jeiexport] Imported recipe tree from {} could not be restored in the "
-                            + "current JEI/HEI runtime",
-                    source);
-            status = "Imported tree is unavailable in this pack; see the log";
-            return;
-        }
+        if (restored == null) return text("transfer.tree_unavailable");
         // An imported copy is a new account tree, even when it came from this world's history.
-        RecipeTreeProgress.RecipeHistoryEntry imported = entry.withSyncId(null);
+        RecipeTreeProgress.RecipeHistoryEntry imported =
+                entry.withSyncId(null).withNodeCount(restored.nodeCount());
         history.add(imported);
         while (history.size() > RecipeTreeProgress.MAX_HISTORY) history.remove(0);
         historyIndex = history.size() - 1;
@@ -1854,8 +1818,9 @@ public final class RecipeTreeScreen extends GuiScreen {
         RecipeTreeScreen replacement = new RecipeTreeScreen(
                 bridge, restored, entry.isCompactMode(), history, historyIndex);
         replacement.syncTreeId = history.get(historyIndex).getSyncId();
-        replacement.status = "Imported tree from " + source;
+        replacement.status = opened;
         mc.displayGuiScreen(replacement);
+        return "";
     }
 
     private long primaryAmount() {
@@ -1871,7 +1836,7 @@ public final class RecipeTreeScreen extends GuiScreen {
     private void openJei(RecipeTreeViewerBridge.Ingredient ingredient, IFocus.Mode mode) {
         IJeiRuntime runtime = JeiExportPlugin.getRuntime();
         if (runtime == null) {
-            status = "JEI/HEI is still loading";
+            status = text("tree.jei_loading");
             JeiExportMod.LOGGER.warn(
                     "[jeiexport] Could not open JEI/HEI because its runtime is unavailable");
             return;
@@ -1881,7 +1846,7 @@ public final class RecipeTreeScreen extends GuiScreen {
             runtime.getRecipesGui().show(registry.createFocus(mode, ingredient.getValue()));
         } catch (RuntimeException error) {
             logRenderFailure("open-jei:" + ingredient.getKey(), error);
-            status = "JEI/HEI could not open that ingredient; see the log";
+            status = text("tree.jei_failed");
         }
     }
 
@@ -1907,8 +1872,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                 noRecipeCache.put(ingredient.getKey(), cached);
             } catch (RuntimeException error) {
                 logRenderFailure("recipe-query:" + ingredient.getKey(), error);
-                status = "Recipe query failed for " + ingredient.getDisplayName()
-                        + "; see the log";
+                status = text("tree.query_failed", "item", ingredient.getDisplayName());
                 return false;
             }
         }
@@ -2321,7 +2285,7 @@ public final class RecipeTreeScreen extends GuiScreen {
         if (client == null) {
             List<String> fallback = new ArrayList<String>();
             fallback.add(ingredient.getDisplayName());
-            fallback.add("Tooltip unavailable; see the log");
+            fallback.add(text("panel.no_tooltip"));
             return fallback;
         }
         try {
@@ -2330,7 +2294,7 @@ public final class RecipeTreeScreen extends GuiScreen {
             logRenderFailure("tooltip:" + context + ":" + ingredient.getKey(), error);
             List<String> fallback = new ArrayList<String>();
             fallback.add(ingredient.getDisplayName());
-            fallback.add("Tooltip unavailable; see the log");
+            fallback.add(text("panel.no_tooltip"));
             return fallback;
         }
     }
@@ -2397,7 +2361,7 @@ public final class RecipeTreeScreen extends GuiScreen {
         if (hit == null) return false;
         List<String> tooltip = new ArrayList<String>(
                 safeTooltip(hit.ingredient, "native-recipe-ingredient"));
-        tooltip.add("Right click: open in Recipe Tree");
+        tooltip.add(text("panel.right_click_open"));
         drawHoveringText(tooltip, mouseX, mouseY);
         return true;
     }
@@ -2751,7 +2715,7 @@ public final class RecipeTreeScreen extends GuiScreen {
             int x = right;
             if (mode == IFocus.Mode.OUTPUT) {
                 x -= 90;
-                buttonList.add(new GuiButton(PICKER_NO_RECIPE, x, 10, 86, 20, "No recipe"));
+                buttonList.add(new GuiButton(PICKER_NO_RECIPE, x, 10, 86, 20, text("common.no_recipe")));
                 if (node.getParent() != null) {
                     x -= 108;
                     buttonList.add(new GuiButton(PICKER_REUSABLE, x, 10, 104, 20,
@@ -2760,14 +2724,14 @@ public final class RecipeTreeScreen extends GuiScreen {
                 if (node.getAlternatives().size() > 1) {
                     x -= 116;
                     buttonList.add(new GuiButton(PICKER_ALTERNATIVES, x, 10, 112, 20,
-                            "Change item " + (node.getAlternativeIndex() + 1) + " / "
-                                    + node.getAlternatives().size()));
+                            text("picker.change_item", "n", node.getAlternativeIndex() + 1,
+                                    "total", node.getAlternatives().size())));
                 }
             }
             x -= 86;
-            buttonList.add(new GuiButton(PICKER_OPEN_JEI, x, 10, 82, 20, "Open in XEI"));
+            buttonList.add(new GuiButton(PICKER_OPEN_JEI, x, 10, 82, 20, text("common.open_jei")));
             buttonList.add(new GuiButton(PICKER_DONE, width - 92, height - 30,
-                    80, 20, "Done"));
+                    80, 20, text("common.done")));
             int searchWidth = Math.max(90, Math.min(260, width - 180));
             searchField = new GuiTextField(106, fontRenderer, 58, 34, searchWidth, 20);
             searchField.setMaxStringLength(120);
@@ -2801,14 +2765,14 @@ public final class RecipeTreeScreen extends GuiScreen {
             Gui.drawRect(6, 6, width - 6, height - 6, 0xED101617);
             Gui.drawRect(6, 6, width - 6, 8, 0xFF55B947);
             safeRenderIngredient(node.getIngredient(), 14, 12, "recipe-picker-header");
-            String heading = (mode == IFocus.Mode.OUTPUT ? "Input recipe for " : "Output using ")
-                    + node.getIngredient().getDisplayName();
+            String heading = text(mode == IFocus.Mode.OUTPUT ? "picker.input_for" : "picker.output_using",
+                    "item", node.getIngredient().getDisplayName());
             fontRenderer.drawString(heading, 36, 17, 0xFFF3F3F3);
             String query = normalizedSearch();
-            String choices = filteredChoiceCount(query) + " choices";
+            String choices = counted("picker.choices", filteredChoiceCount(query));
             fontRenderer.drawString(choices,
                     width - 14 - fontRenderer.getStringWidth(choices), 40, 0xFFB5C2B3);
-            fontRenderer.drawString("Search", 14, 41, 0xFFB5C2B3);
+            fontRenderer.drawString(text("picker.search"), 14, 41, 0xFFB5C2B3);
 
             groupHitboxes.clear();
             machineHitboxes.clear();
@@ -2866,7 +2830,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                     y += 8;
                 }
                 if (visibleGroups == 0) {
-                    fontRenderer.drawString("No recipes match this search.", 18, y + 8,
+                    fontRenderer.drawString(text("picker.no_match"), 18, y + 8,
                             0xFFB5C2B3);
                     y += 28;
                 }
@@ -2879,9 +2843,7 @@ public final class RecipeTreeScreen extends GuiScreen {
             searchField.drawTextBox();
             PickerMachineHitbox hoveredMachine = pickerMachineAt(mouseX, mouseY);
             AspectSourceHitbox hoveredAspectSource = aspectSourceAt(mouseX, mouseY);
-            String footer = hoveredMachine == null
-                    ? "Scroll to browse all recipes"
-                    : "Click the machine to view its crafting recipes";
+            String footer = text(hoveredMachine == null ? "picker.scroll" : "picker.click_machine");
             fontRenderer.drawString(footer, 14, height - 24, 0xFFBEC8BB);
             drawScrollbar(width - 10, viewTop, viewBottom, scroll, contentHeight);
             if (pointInsideViewport(mouseX, mouseY,
@@ -3252,7 +3214,7 @@ public final class RecipeTreeScreen extends GuiScreen {
         @Override
         public void initGui() {
             buttonList.clear();
-            buttonList.add(new GuiButton(201, width - 92, height - 30, 80, 20, "Cancel"));
+            buttonList.add(new GuiButton(201, width - 92, height - 30, 80, 20, text("common.cancel")));
         }
 
         @Override
@@ -3265,7 +3227,8 @@ public final class RecipeTreeScreen extends GuiScreen {
             drawGradientRect(0, 0, width, height, 0xA0000000, 0xC0000000);
             Gui.drawRect(8, 8, width - 8, height - 8, 0xEE111718);
             Gui.drawRect(8, 8, width - 8, 10, 0xFF55B947);
-            fontRenderer.drawString("Choose ingredient", 18, 20, 0xFFF0F0F0);
+            fontRenderer.drawString(text("picker.choose_item", "n", node.getAlternativeIndex() + 1,
+                    "total", node.getAlternatives().size()), 18, 20, 0xFFF0F0F0);
             hitboxes.clear();
             int cell = 42;
             int columns = Math.max(1, (width - 36) / cell);
@@ -3418,10 +3381,10 @@ public final class RecipeTreeScreen extends GuiScreen {
             int half = Math.max(80, (contentWidth - gap) / 2);
             int buttonY = height - 36;
             buttonList.add(new GuiButton(ADD_CURRENT, contentLeft, buttonY, half, 20,
-                    "Add to current tree"));
+                    text("open.add")));
             buttonList.add(new GuiButton(START_NEW, contentLeft + half + gap, buttonY, half, 20,
-                    "Start new tree"));
-            buttonList.add(new GuiButton(CANCEL, panelRight - 90, 16, 74, 20, "Cancel"));
+                    text("open.new")));
+            buttonList.add(new GuiButton(CANCEL, panelRight - 90, 16, 74, 20, text("common.cancel")));
             for (GuiButton button : buttonList) {
                 if (button.id == ADD_CURRENT || button.id == START_NEW) {
                     button.enabled = selected != null || recipes.isEmpty();
@@ -3435,8 +3398,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                 mc.displayGuiScreen(returnScreen);
             } else if (button.id == ADD_CURRENT) {
                 if (!parent.model.addRoot(ingredient, 1L)) {
-                    parent.status = "A tree can contain at most " + RecipeTreeModel.MAX_ROOTS
-                            + " starting items";
+                    parent.status = text("tree.root_limit", "n", RecipeTreeModel.MAX_ROOTS);
                     mc.displayGuiScreen(parent);
                     return;
                 }
@@ -3470,8 +3432,7 @@ public final class RecipeTreeScreen extends GuiScreen {
             Gui.drawRect(left, 10, right, 12, 0xFF55B947);
             safeRenderIngredient(ingredient, left + 16, 20, "open-item-header");
             fontRenderer.drawString(ingredient.getDisplayName(), left + 40, 25, 0xFFF0F0F0);
-            String explanation =
-                    "Choose a recipe, then add this starting item or begin a separate tree.";
+            String explanation = text("open.question");
             fontRenderer.drawString(explanation, left + 16, 48, 0xFFB9C5B6);
 
             cards.clear();
@@ -3529,7 +3490,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                 GL11.glDisable(GL11.GL_SCISSOR_TEST);
             }
             if (recipes.isEmpty()) {
-                fontRenderer.drawString("No recipes", left + 16, 80, 0xFFBFC6BD);
+                fontRenderer.drawString(text("common.no_recipes"), left + 16, 80, 0xFFBFC6BD);
             }
             super.drawScreen(mouseX, mouseY, partialTicks);
             drawScrollbar(right - 11, viewTop, viewBottom, scroll, contentHeight);
@@ -3777,784 +3738,917 @@ public final class RecipeTreeScreen extends GuiScreen {
         public boolean doesGuiPauseGame() { return false; }
     }
 
-    private final class TreeTransferScreen extends GuiScreen implements GuiYesNoCallback {
-        private static final int BUTTON_IMPORT_TREE = 701;
-        private static final int BUTTON_EXPORT_TREE = 702;
-        private static final int BUTTON_COPY_TREE = 703;
-        private static final int BUTTON_OPEN_FOLDER = 704;
-        private static final int BUTTON_START_EXPORTER = 705;
-        private static final int BUTTON_DONE = 706;
-        private static final int BUTTON_ACCOUNT_SYNC = 708;
+    /** A window over the tree: a dark panel with a green edge, and buttons that each do one thing. */
+    private abstract class PanelScreen extends GuiScreen {
+        int left;
+        int top;
+        int panelWidth;
+        int panelHeight;
+        private boolean refresh;
 
-        private final GuiScreen returnScreen;
-        private GuiTextField outputField;
-        private String outputDirectory = "jei-exports";
-        private ExportRequest pendingExportRequest;
-        private String message = "";
-        private int panelLeft;
-        private int panelRight;
+        /** Places the panel and its buttons. */
+        abstract void layOut();
 
-        private TreeTransferScreen(GuiScreen returnScreen) {
-            this.returnScreen = returnScreen;
+        /** Draws what is on the panel, beneath the buttons. */
+        abstract void draw(int mouseX, int mouseY);
+
+        abstract void close();
+
+        final GuiButton button(String label, int x, int y, int buttonWidth, Runnable action) {
+            GuiButton button = new ActionButton(buttonList.size(), x, y, buttonWidth, label, action);
+            buttonList.add(button);
+            return button;
+        }
+
+        /** Lays the panel out again before it is next drawn, never in the middle of a click. */
+        final void refresh() {
+            refresh = true;
+        }
+
+        final void centerPanel(int widest, int shortest, int tallest) {
+            panelWidth = Math.min(widest, Math.max(220, width - 24));
+            panelHeight = Math.min(tallest, Math.max(shortest, height - 24));
+            left = (width - panelWidth) / 2;
+            top = Math.max(0, (height - panelHeight) / 2);
+        }
+
+        final void fillWindow() {
+            left = 2;
+            top = 2;
+            panelWidth = Math.max(1, width - 4);
+            panelHeight = Math.max(1, height - 4);
+        }
+
+        /** Up to three lines of text, so it never reaches the buttons below it. */
+        final void drawNotice(String words) {
+            List<String> lines = fontRenderer.listFormattedStringToWidth(words, panelWidth - 28);
+            for (int index = 0; index < Math.min(3, lines.size()); index++) {
+                fontRenderer.drawString(lines.get(index), left + 14,
+                        top + 28 + index * fontRenderer.FONT_HEIGHT, 0xffb8d7aa);
+            }
+        }
+
+        final void drawPanelScrollbar(int listTop, int listBottom, int scroll, int contentHeight) {
+            int view = Math.max(1, listBottom - listTop);
+            if (contentHeight <= view) return;
+            int trackLeft = left + panelWidth - 6;
+            Gui.drawRect(trackLeft, listTop, trackLeft + 2, listBottom, 0xff394139);
+            int thumb = Math.max(12, view * view / contentHeight);
+            int thumbTop = listTop + (view - thumb) * scroll / Math.max(1, contentHeight - view);
+            Gui.drawRect(trackLeft, thumbTop, trackLeft + 2, thumbTop + thumb, 0xff9fcf7f);
         }
 
         @Override
-        public void initGui() {
-            Keyboard.enableRepeatEvents(true);
+        public final void initGui() {
+            refresh = false;
             buttonList.clear();
-            int panelWidth = Math.min(620, Math.max(360, width - 32));
-            panelLeft = (width - panelWidth) / 2;
-            panelRight = panelLeft + panelWidth;
-            int contentLeft = panelLeft + 22;
-            int contentRight = panelRight - 22;
-            int buttonWidth = Math.min(180, (contentRight - contentLeft - 10) / 2);
-
-            buttonList.add(new GuiButton(BUTTON_IMPORT_TREE, contentLeft, 72,
-                    buttonWidth, 20, "Import tree"));
-            buttonList.add(new GuiButton(BUTTON_EXPORT_TREE,
-                    contentLeft + buttonWidth + 10, 72, buttonWidth, 20,
-                    "Export current tree"));
-            buttonList.add(new GuiButton(BUTTON_COPY_TREE, contentLeft, 98,
-                    buttonWidth, 20, "Copy current tree"));
-            buttonList.add(new GuiButton(BUTTON_OPEN_FOLDER,
-                    contentLeft + buttonWidth + 10, 98, buttonWidth, 20,
-                    "Open tree folder"));
-
-            outputField = new GuiTextField(707, fontRenderer,
-                    contentLeft, 174, contentRight - contentLeft, 20);
-            outputField.setMaxStringLength(512);
-            outputField.setText(outputDirectory);
-            buttonList.add(new GuiButton(BUTTON_START_EXPORTER,
-                    contentLeft, 202, Math.min(200, contentRight - contentLeft), 20,
-                    "Start JEI data export"));
-            buttonList.add(new GuiButton(BUTTON_ACCOUNT_SYNC,
-                    contentLeft, height - 42, 110, 20, "Sync"));
-            buttonList.add(new GuiButton(BUTTON_DONE,
-                    panelRight - 102, height - 42, 80, 20, "Done"));
+            layOut();
         }
 
         @Override
-        protected void actionPerformed(GuiButton button) throws IOException {
-            switch (button.id) {
-                case BUTTON_IMPORT_TREE:
-                    mc.displayGuiScreen(new ImportTreeScreen(this));
-                    break;
-                case BUTTON_EXPORT_TREE:
-                    shareCurrentTree(this);
-                    break;
-                case BUTTON_COPY_TREE:
-                    try {
-                        setClipboardString(currentPortableShareJson());
-                        button.displayString = "Copied!";
-                        message = "Portable recipe tree copied";
-                    } catch (RuntimeException error) {
-                        JeiExportMod.LOGGER.error(
-                                "[jeiexport] Could not create portable recipe-tree JSON", error);
-                        message = "Could not copy tree; see the log";
-                    }
-                    break;
-                case BUTTON_OPEN_FOLDER:
-                    openShareDirectory();
-                    break;
-                case BUTTON_START_EXPORTER:
-                    requestDatasetExportConfirmation();
-                    break;
-                case BUTTON_ACCOUNT_SYNC:
-                    mc.displayGuiScreen(new RecipeTreeSyncScreen(
-                            this, () -> persistHistory(currentOrStoredEntry())));
-                    break;
-                case BUTTON_DONE:
-                    mc.displayGuiScreen(returnScreen);
-                    break;
-                default:
-                    break;
-            }
+        protected final void actionPerformed(GuiButton button) {
+            if (button instanceof ActionButton) ((ActionButton) button).action.run();
         }
 
-        private void requestDatasetExportConfirmation() {
-            outputDirectory = outputField.getText() == null
-                    ? "" : outputField.getText().trim();
-            try {
-                pendingExportRequest = ExportRequest.fromCommand(
-                        outputDirectory.isEmpty() ? null : outputDirectory, mc);
-                mc.displayGuiScreen(new GuiYesNo(
-                        this,
-                        "Start the full JEI data export?",
-                        "Warning: this scans every registered recipe and may temporarily " +
-                                "freeze the client. Continue?",
-                        "Start export",
-                        "Cancel",
-                        BUTTON_START_EXPORTER));
-            } catch (IOException error) {
-                pendingExportRequest = null;
-                JeiExportMod.LOGGER.error(
-                        "[jeiexport] Invalid data export requested from the Recipe Tree screen",
-                        error);
-                message = "Invalid export location: " + error.getMessage();
+        @Override
+        public final void drawScreen(int mouseX, int mouseY, float partialTicks) {
+            if (refresh) initGui();
+            drawDefaultBackground();
+            Gui.drawRect(left, top, left + panelWidth, top + panelHeight, 0xf0181a1b);
+            Gui.drawRect(left, top, left + panelWidth, top + 2, 0xff69a847);
+            draw(mouseX, mouseY);
+            super.drawScreen(mouseX, mouseY, partialTicks);
+            drawTooltip(mouseX, mouseY);
+        }
+
+        void drawTooltip(int mouseX, int mouseY) {
+        }
+
+        @Override
+        protected final void keyTyped(char typedChar, int keyCode) throws IOException {
+            if (RecipeTreeScreen.this.openInventoryIfPressed(keyCode)) return;
+            if (keyCode == Keyboard.KEY_ESCAPE) close();
+            else super.keyTyped(typedChar, keyCode);
+        }
+
+        @Override
+        public final boolean doesGuiPauseGame() {
+            return false;
+        }
+    }
+
+    /** A button that knows what it does, and that can be wider than the game's button picture. */
+    private static final class ActionButton extends GuiButton {
+        private final Runnable action;
+
+        private ActionButton(int id, int x, int y, int width, String label, Runnable action) {
+            super(id, x, y, width, 20, label);
+            this.action = action;
+        }
+
+        @Override
+        public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+            if (width <= MAX_NATIVE_BUTTON_WIDTH) {
+                super.drawButton(minecraft, mouseX, mouseY, partialTicks);
+                return;
             }
+            if (!visible) return;
+            hovered = mouseX >= x && mouseY >= y && mouseX < x + width && mouseY < y + height;
+            minecraft.getTextureManager().bindTexture(BUTTON_TEXTURES);
+            GlStateManager.color(1F, 1F, 1F, 1F);
+            int row = 46 + getHoverState(hovered) * 20;
+            // The picture is 200 wide: its ends stay as they are and its middle repeats.
+            drawTexturedModalRect(x, y, 0, row, 100, height);
+            for (int at = 100; at < width - 100; at += 100) {
+                drawTexturedModalRect(x + at, y, 50, row, Math.min(100, width - 100 - at), height);
+            }
+            drawTexturedModalRect(x + width - 100, y, 100, row, 100, height);
+            drawCenteredString(minecraft.fontRenderer, displayString, x + width / 2, y + (height - 8) / 2,
+                    !enabled ? 0xa0a0a0 : hovered ? 0xffffa0 : 0xe0e0e0);
+        }
+    }
+
+    /** Sharing, importing and exporting. Work with files or the website never holds up the game. */
+    private final class TransferScreen extends PanelScreen {
+        private static final int ROW = 24;
+        private static final int CONFIRM_EXPORT = 1;
+
+        private String message = text("transfer.intro");
+        private boolean busy;
+        private boolean exporting;
+
+        @Override
+        void layOut() {
+            centerPanel(430, 188, 200);
+            exporting = JeiExportMod.COORDINATOR.busy();
+            boolean exported = PackZip.ready(exportFolder());
+            row(0, text("transfer.share"), () -> shareLink(false), !busy,
+                    text("transfer.open"), () -> shareLink(true), !busy);
+            row(1, text("transfer.import"), this::importClipboard, !busy,
+                    text("transfer.files"), () -> mc.displayGuiScreen(new TreeFilesScreen(this)), true);
+            row(2, text("transfer.history"),
+                    () -> mc.displayGuiScreen(new HistorySelectorScreen()), true,
+                    text("transfer.snapshot"), this::saveSnapshot, true);
+            row(3, text(exporting ? "export.running" : "transfer.export"), this::confirmExport, !exporting,
+                    text("transfer.export_open"), this::openExport, exported && !exporting && !busy);
+            button(text("transfer.sync"), left + 14, top + panelHeight - 26, 80,
+                    () -> mc.displayGuiScreen(new RecipeTreeSyncScreen(
+                            this, () -> persistHistory(currentOrStoredEntry()))));
+            button(text("common.done"), left + panelWidth - 74, top + panelHeight - 26, 60, this::close);
+        }
+
+        private void row(int row, String first, Runnable firstAction, boolean firstEnabled,
+                String second, Runnable secondAction, boolean secondEnabled) {
+            int column = (panelWidth - 34) / 2;
+            int y = top + 60 + row * ROW;
+            button(first, left + 14, y, column, firstAction).enabled = firstEnabled;
+            button(second, left + 20 + column, y, column, secondAction).enabled = secondEnabled;
+        }
+
+        private void say(String words, boolean working) {
+            message = words;
+            busy = working;
+            refresh();
+        }
+
+        private void saveSnapshot() {
+            commitHistory(true);
+            status = text("transfer.snapshot_saved");
+            say(status, busy);
+        }
+
+        /** Copies a link to this tree, and opens it as well when asked to. */
+        private void shareLink(boolean open) {
+            String json;
+            try {
+                json = sharedTreeJson();
+            } catch (RuntimeException error) {
+                JeiExportMod.LOGGER.error("[jeiexport] Could not share the current recipe tree", error);
+                say(text("transfer.share_failed", "reason", error.getMessage()), false);
+                return;
+            }
+            say(text("transfer.sharing"), true);
+            RecipeTreeSyncClient.inBackground(() -> {
+                String link = null;
+                try {
+                    link = TreeLinks.create(RecipeTreeSyncClient::send, json);
+                } catch (IOException | RuntimeException error) {
+                    JeiExportMod.LOGGER.warn("[jeiexport] Could not make a link to the recipe tree: {}",
+                            error.toString());
+                }
+                String address = link;
+                mc.addScheduledTask(() -> {
+                    setClipboardString(address == null ? json : address);
+                    boolean opened = address != null && open && RecipeTreeSyncClient.openAddress(address);
+                    say(text(address == null ? "transfer.link_failed"
+                            : opened ? "transfer.opened" : "transfer.shared"), false);
+                });
+            });
+        }
+
+        private void importClipboard() {
+            String copied = getClipboardString();
+            if (copied == null || copied.trim().isEmpty()) {
+                say(text("transfer.empty_clipboard"), false);
+                return;
+            }
+            String code = TreeLinks.codeIn(copied);
+            if (code == null) {
+                say(copied.trim().startsWith("{")
+                        ? importTree(copied, text("transfer.imported_clipboard"))
+                        : text("transfer.not_a_tree"), false);
+                return;
+            }
+            say(text("transfer.importing"), true);
+            RecipeTreeSyncClient.inBackground(() -> {
+                String json = null;
+                String problem = null;
+                try {
+                    json = TreeLinks.open(RecipeTreeSyncClient::send, code);
+                } catch (TreeLinks.Refused refused) {
+                    problem = refused.getMessage();
+                } catch (IOException | RuntimeException error) {
+                    JeiExportMod.LOGGER.warn("[jeiexport] Could not get the shared recipe tree: {}",
+                            error.toString());
+                    problem = text("sync.unreachable");
+                }
+                String tree = json;
+                String reason = problem;
+                mc.addScheduledTask(() -> {
+                    say(reason == null ? "" : text("transfer.import_failed", "reason", reason), false);
+                    // Left while waiting: the player is doing something else by now.
+                    if (tree != null && mc.currentScreen == this) {
+                        message = importTree(tree, text("transfer.imported_link"));
+                    }
+                });
+            });
+        }
+
+        private void confirmExport() {
+            mc.displayGuiScreen(new GuiYesNo(this,
+                    text("export.confirm_title"), text("export.confirm_text"),
+                    text("export.confirm_yes"), text("common.cancel"), CONFIRM_EXPORT));
         }
 
         @Override
         public void confirmClicked(boolean confirmed, int id) {
-            if (id != BUTTON_START_EXPORTER) {
-                pendingExportRequest = null;
-                JeiExportMod.LOGGER.error(
-                        "[jeiexport] Recipe Tree received an unknown confirmation id {}", id);
-                message = "Could not confirm export; see the log";
-                mc.displayGuiScreen(this);
-                return;
-            }
-            ExportRequest request = pendingExportRequest;
-            pendingExportRequest = null;
-            if (!confirmed) {
-                message = "JEI data export canceled";
-                mc.displayGuiScreen(this);
-                return;
-            }
-            if (request == null) {
-                JeiExportMod.LOGGER.error(
-                        "[jeiexport] Recipe Tree export was confirmed without a validated request");
-                message = "Could not start export; see the log";
-                mc.displayGuiScreen(this);
-                return;
-            }
-            JeiExportMod.COORDINATOR.enqueue(request, "Recipe Tree import/export screen");
-            message = "JEI data export queued: " + request.output;
             mc.displayGuiScreen(this);
+            if (confirmed && id == CONFIRM_EXPORT) startExport();
         }
 
-        @Override
-        public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-            drawGradientRect(0, 0, width, height, 0xA0000000, 0xC0000000);
-            Gui.drawRect(panelLeft, 12, panelRight, height - 12, 0xED111718);
-            Gui.drawRect(panelLeft, 12, panelRight, 14, 0xFF55B947);
-            drawCenteredString(fontRenderer, "Import / Export", width / 2, 28,
-                    0xFFF1F1F1);
-            fontRenderer.drawString("Recipe trees", panelLeft + 22, 54, 0xFFB9D8B3);
-            fontRenderer.drawSplitString(
-                    "Import from this world's history, the clipboard, or .mrtree.json files. "
-                            + "Export keeps the existing copy and share-folder actions.",
-                    panelLeft + 22, 126, panelRight - panelLeft - 44, 0xFFBFC8BD);
-            fontRenderer.drawString("Full JEI dataset export", panelLeft + 22, 154,
-                    0xFFB9D8B3);
-            fontRenderer.drawString("Output directory", panelLeft + 22, 164,
-                    0xFF9FACA0);
-            fontRenderer.drawSplitString(
-                    "This starts the same export as /jeiexport [output-directory]. Relative "
-                            + "paths are inside the Minecraft instance.",
-                    panelLeft + 22, 232, panelRight - panelLeft - 44, 0xFFBFC8BD);
-            if (!message.isEmpty()) {
-                fontRenderer.drawSplitString(message, panelLeft + 22, height - 68,
-                        panelRight - panelLeft - 130, 0xFF8FE871);
+        private void startExport() {
+            if (JeiExportMod.COORDINATOR.busy()) {
+                say(text("export.running"), false);
+                return;
             }
-            super.drawScreen(mouseX, mouseY, partialTicks);
-            outputField.drawTextBox();
-        }
-
-        @Override
-        protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
-            outputField.mouseClicked(mouseX, mouseY, mouseButton);
-            super.mouseClicked(mouseX, mouseY, mouseButton);
-        }
-
-        @Override
-        protected void keyTyped(char typedChar, int keyCode) throws IOException {
-            if (RecipeTreeScreen.this.openInventoryIfPressed(keyCode)) return;
-            if (outputField.textboxKeyTyped(typedChar, keyCode)) return;
-            if (keyCode == Keyboard.KEY_ESCAPE) mc.displayGuiScreen(returnScreen);
-            else super.keyTyped(typedChar, keyCode);
-        }
-
-        @Override
-        public void onGuiClosed() {
-            Keyboard.enableRepeatEvents(false);
-        }
-
-        @Override
-        public boolean doesGuiPauseGame() { return false; }
-    }
-
-    private final class ImportTreeScreen extends GuiScreen {
-        private static final int BUTTON_HISTORY = 711;
-        private static final int BUTTON_CLIPBOARD = 712;
-        private static final int BUTTON_FILES = 713;
-        private static final int BUTTON_OPEN_FOLDER = 714;
-        private static final int BUTTON_BACK = 715;
-
-        private final GuiScreen returnScreen;
-        private String message = "";
-
-        private ImportTreeScreen(GuiScreen returnScreen) {
-            this.returnScreen = returnScreen;
-        }
-
-        @Override
-        public void initGui() {
-            buttonList.clear();
-            int center = width / 2;
-            int buttonWidth = Math.min(240, Math.max(150, width - 64));
-            int left = center - buttonWidth / 2;
-            buttonList.add(new GuiButton(BUTTON_HISTORY, left, 66,
-                    buttonWidth, 20, "Recipe history"));
-            buttonList.add(new GuiButton(BUTTON_CLIPBOARD, left, 92,
-                    buttonWidth, 20, "Paste tree from clipboard"));
-            buttonList.add(new GuiButton(BUTTON_FILES, left, 118,
-                    buttonWidth, 20, "Trees in share folder"));
-            buttonList.add(new GuiButton(BUTTON_OPEN_FOLDER, left, 144,
-                    buttonWidth, 20, "Open share folder"));
-            buttonList.add(new GuiButton(BUTTON_BACK, width - 92, height - 30,
-                    80, 20, "Back"));
-        }
-
-        @Override
-        protected void actionPerformed(GuiButton button) throws IOException {
-            switch (button.id) {
-                case BUTTON_HISTORY:
-                    mc.displayGuiScreen(new HistorySelectorScreen(
-                            RecipeTreeScreen.this, this));
-                    break;
-                case BUTTON_CLIPBOARD:
-                    importClipboard();
-                    break;
-                case BUTTON_FILES:
-                    mc.displayGuiScreen(new SharedTreeFilesScreen(this));
-                    break;
-                case BUTTON_OPEN_FOLDER:
-                    openShareDirectory();
-                    break;
-                case BUTTON_BACK:
-                    mc.displayGuiScreen(returnScreen);
-                    break;
-                default:
-                    break;
-            }
-        }
-
-        private void importClipboard() {
             try {
-                RecipeTreeProgress.RecipeHistoryEntry entry = RecipeTreeTransfer.fromJson(
-                        getClipboardString(), bridge);
-                openImportedTree(entry, "clipboard");
+                JeiExportMod.COORDINATOR.enqueue(
+                        ExportRequest.fromCommand(null, mc), "Recipe Tree import/export screen");
+                say(text("export.started"), false);
             } catch (IOException error) {
-                JeiExportMod.LOGGER.error(
-                        "[jeiexport] Could not import the recipe tree from the clipboard",
-                        error);
-                message = "Clipboard import failed: " + error.getMessage();
+                JeiExportMod.LOGGER.error("[jeiexport] Could not start the export", error);
+                say(text("export.start_failed"), false);
             }
         }
 
+        /** Packs the export and shows it beside the page it goes on, ready to be dragged there. */
+        private void openExport() {
+            Path export = exportFolder();
+            String packName = RecipeTreeSyncClient.currentPack().get("name").getAsString();
+            say(text("export.packing"), true);
+            RecipeTreeSyncClient.inBackground(() -> {
+                Path zip = null;
+                try {
+                    zip = PackZip.create(export, packName);
+                } catch (IOException | RuntimeException error) {
+                    JeiExportMod.LOGGER.error("[jeiexport] Could not pack the export in {}", export, error);
+                }
+                Path packed = zip;
+                mc.addScheduledTask(() -> {
+                    if (packed != null) {
+                        RecipeTreeSyncClient.openWebsite("/publish#upload");
+                        openFolder(packed.getParent());
+                    }
+                    say(packed == null ? text("export.pack_failed")
+                            : text("export.packed", "file", packed.getFileName()), false);
+                });
+            });
+        }
+
         @Override
-        public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-            drawGradientRect(0, 0, width, height, 0xA0000000, 0xC0000000);
-            Gui.drawRect(8, 8, width - 8, height - 8, 0xED111718);
-            Gui.drawRect(8, 8, width - 8, 10, 0xFF55B947);
-            drawCenteredString(fontRenderer, "Import recipe tree", width / 2, 24,
-                    0xFFF1F1F1);
-            drawCenteredString(fontRenderer,
-                    "Open a recent tree, paste portable JSON, or choose a shared file.",
-                    width / 2, 42, 0xFFBFC8BD);
-            if (!message.isEmpty()) {
-                fontRenderer.drawSplitString(message, 24, 178, width - 48, 0xFFFF7777);
+        public void updateScreen() {
+            if (exporting == JeiExportMod.COORDINATOR.busy()) return;
+            if (exporting) {
+                message = text(JeiExportMod.COORDINATOR.lastFinished() ? "export.done" : "export.not_done");
             }
-            super.drawScreen(mouseX, mouseY, partialTicks);
+            refresh();
         }
 
         @Override
-        protected void keyTyped(char typedChar, int keyCode) throws IOException {
-            if (RecipeTreeScreen.this.openInventoryIfPressed(keyCode)) return;
-            if (keyCode == Keyboard.KEY_ESCAPE) mc.displayGuiScreen(returnScreen);
-            else super.keyTyped(typedChar, keyCode);
+        void draw(int mouseX, int mouseY) {
+            fontRenderer.drawString(text("toolbar.transfer"), left + 14, top + 12, 0xffffffff);
+            drawNotice(message);
         }
 
         @Override
-        public boolean doesGuiPauseGame() { return false; }
+        void close() {
+            mc.displayGuiScreen(RecipeTreeScreen.this);
+        }
     }
 
-    private final class SharedTreeFilesScreen extends GuiScreen {
-        private static final int BUTTON_REFRESH = 721;
-        private static final int BUTTON_OPEN_FOLDER = 722;
-        private static final int BUTTON_BACK = 723;
+    private Path exportFolder() {
+        return Minecraft.getMinecraft().gameDir.toPath().toAbsolutePath().normalize().resolve("jei-exports");
+    }
 
-        private final GuiScreen returnScreen;
-        private final List<TreeFileHitbox> cards = new ArrayList<TreeFileHitbox>();
+    /** Trees kept as files on this computer. */
+    private final class TreeFilesScreen extends PanelScreen {
+        private static final int ROW = 24;
+
+        private final GuiScreen parent;
         private List<Path> files = Collections.emptyList();
-        private String message = "";
-        private int scroll;
-        private int contentHeight;
+        private int page;
+        private String message = text("files.intro");
 
-        private SharedTreeFilesScreen(GuiScreen returnScreen) {
-            this.returnScreen = returnScreen;
+        private TreeFilesScreen(GuiScreen parent) {
+            this.parent = parent;
         }
 
         @Override
-        public void initGui() {
-            buttonList.clear();
-            buttonList.add(new GuiButton(BUTTON_REFRESH, 14, height - 30,
-                    76, 20, "Refresh"));
-            buttonList.add(new GuiButton(BUTTON_OPEN_FOLDER, 96, height - 30,
-                    112, 20, "Open folder"));
-            buttonList.add(new GuiButton(BUTTON_BACK, width - 92, height - 30,
-                    80, 20, "Back"));
-            refreshFiles();
+        void layOut() {
+            centerPanel(430, 150, 230);
+            try {
+                files = RecipeTreeTransfer.listShareFiles(shareDirectory());
+            } catch (IOException error) {
+                JeiExportMod.LOGGER.error("[jeiexport] Could not list the saved recipe trees", error);
+                files = Collections.emptyList();
+                message = text("files.read_failed");
+            }
+            int visible = Math.max(1, (panelHeight - 114) / ROW);
+            int lastPage = Math.max(0, (files.size() - 1) / visible);
+            page = clamp(page, 0, lastPage);
+            for (int row = 0; row < visible && page * visible + row < files.size(); row++) {
+                Path file = files.get(page * visible + row);
+                button(fontRenderer.trimStringToWidth(file.getFileName().toString(), panelWidth - 44),
+                        left + 14, top + 52 + row * ROW, panelWidth - 28, () -> importFile(file));
+            }
+            int third = (panelWidth - 40) / 3;
+            int y = top + panelHeight - 50;
+            button(text("files.save"), left + 14, y, third, this::saveTree);
+            button(text("files.open_folder"), left + 20 + third, y, third, this::showFolder);
+            button(text("files.refresh"), left + 26 + third * 2, y, third, () -> {
+                message = text("files.intro");
+                refresh();
+            });
+            if (lastPage > 0) {
+                button(text("files.previous"), left + 14, y + ROW, 70, () -> turnPage(-1)).enabled = page > 0;
+                button(text("files.next"), left + 90, y + ROW, 70, () -> turnPage(1)).enabled = page < lastPage;
+            }
+            button(text("common.back"), left + panelWidth - 74, y + ROW, 60, this::close);
         }
 
-        private void refreshFiles() {
+        private void turnPage(int by) {
+            page += by;
+            refresh();
+        }
+
+        private void importFile(Path file) {
+            try {
+                message = importTree(RecipeTreeTransfer.readBoundedUtf8(file),
+                        text("transfer.imported_file", "file", file.getFileName()));
+            } catch (IOException error) {
+                JeiExportMod.LOGGER.error("[jeiexport] Could not read the saved recipe tree {}", file, error);
+                message = text("transfer.import_failed", "reason", error.getMessage());
+            }
+        }
+
+        private void saveTree() {
             try {
                 Files.createDirectories(shareDirectory());
-                files = RecipeTreeTransfer.listShareFiles(shareDirectory());
-                message = files.isEmpty() ? "No .mrtree.json files in the share folder" : "";
-            } catch (IOException error) {
-                JeiExportMod.LOGGER.error(
-                        "[jeiexport] Could not list recipe-tree files in {}",
-                        shareDirectory(), error);
-                files = Collections.emptyList();
-                message = "Could not read the share folder; see the log";
-            }
-        }
-
-        @Override
-        protected void actionPerformed(GuiButton button) throws IOException {
-            if (button.id == BUTTON_REFRESH) refreshFiles();
-            else if (button.id == BUTTON_OPEN_FOLDER) openShareDirectory();
-            else if (button.id == BUTTON_BACK) mc.displayGuiScreen(returnScreen);
-        }
-
-        @Override
-        public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-            drawGradientRect(0, 0, width, height, 0xA0000000, 0xC0000000);
-            Gui.drawRect(8, 8, width - 8, height - 8, 0xED111718);
-            Gui.drawRect(8, 8, width - 8, 10, 0xFF55B947);
-            fontRenderer.drawString("Shared recipe trees", 18, 20, 0xFFF1F1F1);
-            cards.clear();
-            int viewTop = 42;
-            int viewBottom = height - 38;
-            contentHeight = files.size() * 28 + 6;
-            scroll = clampScroll(scroll, contentHeight, viewBottom - viewTop);
-            enableScissor(10, viewTop, width - 10, viewBottom);
-            try {
-                for (int index = 0; index < files.size(); index++) {
-                    Path file = files.get(index);
-                    int top = viewTop + 4 + index * 28 - scroll;
-                    if (!intersectsViewport(16, top, width - 32, 22,
-                            10, viewTop, width - 10, viewBottom)) continue;
-                    boolean hovered = contains(16, top, width - 32, 22, mouseX, mouseY);
-                    Gui.drawRect(16, top, width - 16, top + 22,
-                            hovered ? 0xFF3D5142 : 0xFF27322C);
-                    String name = file.getFileName() == null
-                            ? file.toString() : file.getFileName().toString();
-                    fontRenderer.drawString(trim(name, width - 58), 24, top + 7,
-                            0xFFE7ECE5);
-                    cards.add(new TreeFileHitbox(file, 16, top, width - 32, 22));
+                String name = safeShareFileStem(target.getDisplayName());
+                Path file = shareDirectory().resolve(name + SHARE_FILE_SUFFIX);
+                for (int copy = 2; Files.exists(file); copy++) {
+                    file = shareDirectory().resolve(name + "-" + copy + SHARE_FILE_SUFFIX);
                 }
-            } finally {
-                GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                Files.write(file, sharedTreeJson().getBytes(StandardCharsets.UTF_8),
+                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                message = text("files.saved", "file", file.getFileName());
+            } catch (IOException | RuntimeException error) {
+                JeiExportMod.LOGGER.error("[jeiexport] Could not save the recipe tree", error);
+                message = text("files.save_failed");
             }
-            if (!message.isEmpty()) {
-                drawCenteredString(fontRenderer, message, width / 2,
-                        Math.min(height - 52, viewTop + 12), 0xFFFF8888);
-            }
-            super.drawScreen(mouseX, mouseY, partialTicks);
-            drawScrollbar(width - 11, viewTop, viewBottom, scroll, contentHeight);
+            page = 0;
+            refresh();
+        }
+
+        private void showFolder() {
+            if (!openFolder(shareDirectory())) message = text("files.folder_failed");
         }
 
         @Override
-        protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
-            super.mouseClicked(mouseX, mouseY, mouseButton);
-            if (mc.currentScreen != this || mouseButton != 0) return;
-            for (TreeFileHitbox card : cards) {
-                if (!card.contains(mouseX, mouseY)) continue;
-                try {
-                    RecipeTreeProgress.RecipeHistoryEntry entry =
-                            RecipeTreeTransfer.fromFile(card.file, bridge);
-                    openImportedTree(entry, card.file.getFileName().toString());
-                } catch (IOException error) {
-                    JeiExportMod.LOGGER.error(
-                            "[jeiexport] Could not import recipe tree {}", card.file, error);
-                    message = "Import failed: " + error.getMessage();
-                }
-                return;
+        void draw(int mouseX, int mouseY) {
+            fontRenderer.drawString(text("files.title"), left + 14, top + 12, 0xffffffff);
+            drawNotice(message);
+            if (files.isEmpty()) {
+                drawCenteredString(fontRenderer, text("files.none"), width / 2, top + 72, 0xff8f9b8b);
             }
         }
 
         @Override
-        public void handleMouseInput() throws IOException {
-            super.handleMouseInput();
-            scroll = scrollAfterWheel(scroll, Mouse.getEventDWheel(), contentHeight,
-                    Math.max(1, height - 80));
+        void close() {
+            mc.displayGuiScreen(parent);
         }
-
-        @Override
-        protected void keyTyped(char typedChar, int keyCode) throws IOException {
-            if (RecipeTreeScreen.this.openInventoryIfPressed(keyCode)) return;
-            if (keyCode == Keyboard.KEY_ESCAPE) mc.displayGuiScreen(returnScreen);
-            else super.keyTyped(typedChar, keyCode);
-        }
-
-        @Override
-        public boolean doesGuiPauseGame() { return false; }
     }
 
-    private final class HistorySelectorScreen extends GuiScreen {
-        private final RecipeTreeScreen parent;
-        private final GuiScreen returnScreen;
+    private final class HistorySelectorScreen extends PanelScreen {
+        private static final int CARD_HEIGHT = 38;
+        private static final int CARD_GAP = 6;
+        private static final int MIN_CARD_WIDTH = 150;
+        private static final int MAX_COLUMNS = 4;
+
         private final List<HistoryHitbox> cards = new ArrayList<HistoryHitbox>();
         private final List<HistoryHitbox> deleteButtons = new ArrayList<HistoryHitbox>();
-        private Integer comparisonIndex;
+        private final Set<Integer> comparisonEntries = new LinkedHashSet<Integer>();
+        /** Trees this pack can no longer build, so they are not tried again on every tick. */
+        private final Set<RecipeTreeProgress.RecipeHistoryEntry> uncountable =
+                Collections.newSetFromMap(new IdentityHashMap<RecipeTreeProgress.RecipeHistoryEntry, Boolean>());
+        private boolean countedSome;
+        private boolean comparisonMode;
+        private String comparisonStatus = "";
+        /** The world whose trees are shown, or null for all of them. */
+        private String shownWorld;
+        /** Entry numbers in the order they are shown, newest first. */
+        private List<Integer> shownEntries = Collections.emptyList();
+        private int cardsTop;
+        private int cardsBottom;
         private int scroll;
         private int contentHeight;
 
-        private HistorySelectorScreen(RecipeTreeScreen parent, GuiScreen returnScreen) {
-            this.parent = parent;
-            this.returnScreen = returnScreen;
+        private String worldOf(int entryIndex) {
+            return RecipeTreeSyncClient.get().worldOf(history.get(entryIndex).getSyncId());
+        }
+
+        private List<Integer> entriesOfWorld() {
+            List<Integer> shown = new ArrayList<Integer>();
+            for (int entryIndex = history.size() - 1; entryIndex >= 0; entryIndex--) {
+                if (shownWorld == null || shownWorld.equals(worldOf(entryIndex))) shown.add(entryIndex);
+            }
+            return shown;
+        }
+
+        private List<String> worlds() {
+            Set<String> names = new TreeSet<String>();
+            for (int entryIndex = 0; entryIndex < history.size(); entryIndex++) {
+                String name = worldOf(entryIndex);
+                if (name != null) names.add(name);
+            }
+            return new ArrayList<String>(names);
+        }
+
+        /** Goes to the next world, and after the last one back to all of them. */
+        private void showNextWorld() {
+            List<String> names = worlds();
+            int next = shownWorld == null ? 0 : names.indexOf(shownWorld) + 1;
+            shownWorld = next < names.size() ? names.get(next) : null;
+            scroll = 0;
+            refresh();
         }
 
         @Override
-        public void initGui() {
-            buttonList.clear();
-            buttonList.add(new GuiButton(401, width - 92, height - 30, 80, 20, "Cancel"));
+        void layOut() {
+            fillWindow();
+            cardsTop = top + 34;
+            // The line of help has the row above the buttons to itself.
+            cardsBottom = top + panelHeight - 44;
+            List<String> names = worlds();
+            if (shownWorld != null && !names.contains(shownWorld)) shownWorld = null;
+            shownEntries = entriesOfWorld();
+            int buttonTop = top + panelHeight - 26;
+            button(compareLabel(), left + panelWidth - 168, buttonTop, 92, this::compare);
+            if (names.size() > 1) {
+                String shown = shownWorld == null ? text("history.all_worlds")
+                        : text("history.world", "world", shownWorld);
+                int worldWidth = Math.min(170, panelWidth - 188);
+                button(fontRenderer.trimStringToWidth(shown, worldWidth - 10),
+                        left + 10, buttonTop, worldWidth, this::showNextWorld);
+            }
+            button(text("common.done"), left + panelWidth - 68, buttonTop, 58, this::close);
+        }
+
+        private String compareLabel() {
+            if (!comparisonMode) return text("history.compare");
+            return comparisonEntries.size() == 2 ? text("history.compare_now")
+                    : text("history.compare_count", "n", comparisonEntries.size());
         }
 
         @Override
-        protected void actionPerformed(GuiButton button) throws IOException {
-            if (button.id == 401) mc.displayGuiScreen(returnScreen);
-        }
+        void draw(int mouseX, int mouseY) {
+            drawClock(left + 10, top + 9, 0xffffffff);
+            fontRenderer.drawString(text("history.title"), left + 32, top + 13, 0xffffffff);
+            int snapshots = 0;
+            for (RecipeTreeProgress.RecipeHistoryEntry entry : history) {
+                if (entry.isSnapshot()) snapshots++;
+            }
+            String count = text("history.count",
+                    "trees", counted("sync.trees", history.size()), "n", snapshots);
+            fontRenderer.drawString(count, left + panelWidth - 10 - fontRenderer.getStringWidth(count),
+                    top + 13, 0xffaeb7aa);
 
-        @Override
-        public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-            drawGradientRect(0, 0, width, height, 0xA0000000, 0xC0000000);
-            Gui.drawRect(6, 6, width - 6, height - 6, 0xED111718);
-            Gui.drawRect(6, 6, width - 6, 8, 0xFF55B947);
-            fontRenderer.drawString("(L)  Recipe tree history", 18, 20, 0xFFF1F1F1);
+            int cardsLeft = left + 8;
+            int cardsRight = left + panelWidth - 8;
+            int available = Math.max(1, cardsRight - cardsLeft);
+            int columns = clamp((available + CARD_GAP) / (MIN_CARD_WIDTH + CARD_GAP), 1, MAX_COLUMNS);
+            int cardWidth = Math.max(1, (available - (columns - 1) * CARD_GAP) / columns);
+            int rows = (shownEntries.size() + columns - 1) / columns;
+            contentHeight = Math.max(0, rows * (CARD_HEIGHT + CARD_GAP) - CARD_GAP);
+            scroll = clampScroll(scroll, contentHeight, cardsBottom - cardsTop);
             cards.clear();
             deleteButtons.clear();
-            int gap = 8;
-            int cardWidth = Math.max(140, Math.min(260, (width - 42) / 3));
-            int columns = Math.max(1, (width - 28 + gap) / (cardWidth + gap));
-            int viewTop = 42;
-            int viewBottom = height - 38;
-            int rows = (history.size() + columns - 1) / columns;
-            contentHeight = 6 + rows * 54;
-            scroll = clampScroll(scroll, contentHeight, viewBottom - viewTop);
-            enableScissor(10, viewTop, width - 10, viewBottom);
+            enableScissor(cardsLeft, cardsTop, cardsRight, cardsBottom);
             try {
-                for (int index = history.size() - 1, shown = 0; index >= 0; index--, shown++) {
-                    int column = shown % columns;
-                    int row = shown / columns;
-                    int left = 16 + column * (cardWidth + gap);
-                    int top = 48 - scroll + row * 54;
-                    if (!intersectsViewport(left, top, cardWidth, 46,
-                            10, viewTop, width - 10, viewBottom)) continue;
-                    RecipeTreeProgress.RecipeHistoryEntry entry = history.get(index);
-                    boolean current = index == historyIndex;
-                    boolean compare = comparisonIndex != null && comparisonIndex == index;
-                    Gui.drawRect(left, top, left + cardWidth, top + 46,
-                            compare ? 0xFF654F35 : current ? 0xFF496741 : 0xFF27322C);
-                    RecipeTreeViewerBridge.Ingredient ingredient =
-                            bridge.findIngredient(entry.getItemIdentity());
-                    if (ingredient != null) {
-                        safeRenderIngredient(ingredient, left + 9, top + 14, "history-card");
-                    }
-                    String name = historyName(entry);
-                    fontRenderer.drawString(trim(name, cardWidth - 64), left + 34, top + 10,
-                            0xFFF0F2EE);
-                    String depth = "Tree depth " + entry.getTreeDepth();
-                    fontRenderer.drawString(depth, left + 34, top + 27, 0xFFB9C5B7);
-                    cards.add(new HistoryHitbox(index, left, top, cardWidth, 46));
-                    int deleteLeft = left + cardWidth - 15;
-                    int deleteTop = top + 4;
-                    HistoryHitbox delete = new HistoryHitbox(
-                            index, deleteLeft, deleteTop, 11, 11);
-                    deleteButtons.add(delete);
-                    Gui.drawRect(deleteLeft, deleteTop, deleteLeft + 11, deleteTop + 11,
-                            delete.contains(mouseX, mouseY) ? 0xFFC85353 : 0xFF793939);
-                    fontRenderer.drawString("x", deleteLeft + 3, deleteTop + 1, 0xFFFFFFFF);
+                for (int shown = 0; shown < shownEntries.size(); shown++) {
+                    int cardLeft = cardsLeft + shown % columns * (cardWidth + CARD_GAP);
+                    int cardTop = cardsTop + shown / columns * (CARD_HEIGHT + CARD_GAP) - scroll;
+                    if (cardTop + CARD_HEIGHT <= cardsTop || cardTop >= cardsBottom) continue;
+                    drawCard(shownEntries.get(shown), cardLeft, cardTop, cardWidth, mouseX, mouseY);
                 }
             } finally {
                 GL11.glDisable(GL11.GL_SCISSOR_TEST);
             }
+            String footer = !comparisonStatus.isEmpty() ? comparisonStatus
+                    : text(comparisonMode ? "history.footer_compare"
+                            : contentHeight > cardsBottom - cardsTop ? "history.footer_newest"
+                            : "history.footer");
+            fontRenderer.drawString(fontRenderer.trimStringToWidth(footer, Math.max(1, panelWidth - 20)),
+                    left + 10, top + panelHeight - 38, 0xffaeb7aa);
+            drawPanelScrollbar(cardsTop, cardsBottom, scroll, contentHeight);
+        }
+
+        private void drawCard(int entryIndex, int cardLeft, int cardTop, int cardWidth, int mouseX, int mouseY) {
+            RecipeTreeProgress.RecipeHistoryEntry entry = history.get(entryIndex);
+            boolean hovered = onCards(mouseY) && contains(cardLeft, cardTop, cardWidth, CARD_HEIGHT, mouseX, mouseY);
+            int background;
+            int border;
+            if (comparisonEntries.contains(entryIndex)) {
+                background = 0xff334b59;
+                border = 0xff7fc9ef;
+            } else if (entry.isSnapshot()) {
+                background = 0xff3d3828;
+                border = 0xffd6b85f;
+            } else if (entryIndex == historyIndex) {
+                background = 0xff405239;
+                border = 0xff9fcf7f;
+            } else {
+                background = hovered ? 0xff343b34 : 0xff252925;
+                border = hovered ? 0xff74896d : 0xff394139;
+            }
+            Gui.drawRect(cardLeft, cardTop, cardLeft + cardWidth, cardTop + CARD_HEIGHT, border);
+            Gui.drawRect(cardLeft + 1, cardTop + 1, cardLeft + cardWidth - 1, cardTop + CARD_HEIGHT - 1, background);
+            RecipeTreeViewerBridge.Ingredient ingredient = bridge.findIngredient(entry.getItemIdentity());
+            if (ingredient != null) safeRenderIngredient(ingredient, cardLeft + 8, cardTop + 8, "history-card");
             fontRenderer.drawString(
-                    comparisonIndex == null
-                            ? "Newest first - left click to open; right click to compare; x deletes"
-                            : "Right click another tree to compare Types, Materials, and Byproducts",
-                    16, height - 24, 0xFFBFC8BD);
-            super.drawScreen(mouseX, mouseY, partialTicks);
-            drawScrollbar(width - 11, viewTop, viewBottom, scroll, contentHeight);
+                    fontRenderer.trimStringToWidth(historyName(entry), Math.max(1, cardWidth - 52)),
+                    cardLeft + 32, cardTop + 6, 0xffffffff);
+            fontRenderer.drawString(text("history.nodes", "n", entry.getNodeCount() == 0 ? "…" : entry.getNodeCount()),
+                    cardLeft + 32, cardTop + 20, 0xffc5d0c1);
+            cards.add(new HistoryHitbox(entryIndex, cardLeft, cardTop, cardWidth, CARD_HEIGHT));
+
+            HistoryHitbox delete = new HistoryHitbox(
+                    entryIndex, cardLeft + cardWidth - 15, cardTop + 4, 11, 11);
+            deleteButtons.add(delete);
+            Gui.drawRect(delete.left, delete.top, delete.left + 11, delete.top + 11,
+                    onCards(mouseY) && delete.contains(mouseX, mouseY) ? 0xffc85353 : 0xff793939);
+            fontRenderer.drawString("x", delete.left + 3, delete.top + 1, 0xffffffff);
+        }
+
+        private boolean onCards(int mouseY) {
+            return mouseY >= cardsTop && mouseY < cardsBottom;
+        }
+
+        @Override
+        void drawTooltip(int mouseX, int mouseY) {
+            if (!onCards(mouseY)) return;
+            for (HistoryHitbox card : cards) {
+                if (!card.contains(mouseX, mouseY)) continue;
+                RecipeTreeViewerBridge.Ingredient ingredient =
+                        bridge.findIngredient(history.get(card.index).getItemIdentity());
+                if (ingredient != null) {
+                    drawHoveringText(safeTooltip(ingredient, "history-card"), mouseX, mouseY);
+                }
+                return;
+            }
         }
 
         @Override
         protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
             super.mouseClicked(mouseX, mouseY, mouseButton);
-            if (mc.currentScreen != this) return;
-            if (!pointInsideViewport(mouseX, mouseY,
-                    10, 42, width - 10, height - 38)) return;
+            if (mc.currentScreen != this || !onCards(mouseY) || mouseButton > 1) return;
             for (HistoryHitbox delete : deleteButtons) {
-                if (mouseButton != 0 || !delete.contains(mouseX, mouseY)) continue;
-                int deletedIndex = delete.index;
-                parent.deleteHistoryEntry(deletedIndex);
-                if (comparisonIndex != null) {
-                    if (comparisonIndex == deletedIndex) comparisonIndex = null;
-                    else if (comparisonIndex > deletedIndex) comparisonIndex--;
+                if (mouseButton == 0 && delete.contains(mouseX, mouseY)) {
+                    delete(delete.index);
+                    return;
                 }
-                return;
             }
             for (HistoryHitbox card : cards) {
                 if (!card.contains(mouseX, mouseY)) continue;
-                if (mouseButton == 0) {
-                    parent.openHistoryEntry(card.index);
-                } else if (mouseButton == 1) {
-                    if (comparisonIndex == null) comparisonIndex = card.index;
-                    else if (comparisonIndex == card.index) comparisonIndex = null;
-                    else mc.displayGuiScreen(new TreeComparisonScreen(
-                                this, history.get(comparisonIndex), history.get(card.index)));
+                if (comparisonMode || mouseButton == 1) {
+                    comparisonMode = true;
+                    toggleComparisonEntry(card.index);
+                } else if (!openHistoryEntry(card.index)) {
+                    mc.displayGuiScreen(RecipeTreeScreen.this);
                 }
                 return;
             }
         }
 
-        @Override
-        public void handleMouseInput() throws IOException {
-            super.handleMouseInput();
-            int wheel = Mouse.getEventDWheel();
-            scroll = scrollAfterWheel(scroll, wheel, contentHeight, Math.max(1, height - 80));
+        private void delete(int entryIndex) {
+            deleteHistoryEntry(entryIndex);
+            List<Integer> chosen = new ArrayList<Integer>(comparisonEntries);
+            comparisonEntries.clear();
+            for (int index : chosen) {
+                if (index != entryIndex) comparisonEntries.add(index > entryIndex ? index - 1 : index);
+            }
+            cards.clear();
+            deleteButtons.clear();
+            refresh();
         }
 
-        @Override
-        protected void keyTyped(char typedChar, int keyCode) throws IOException {
-            if (RecipeTreeScreen.this.openInventoryIfPressed(keyCode)) return;
-            if (keyCode == Keyboard.KEY_ESCAPE) mc.displayGuiScreen(returnScreen);
-            else super.keyTyped(typedChar, keyCode);
-        }
-
-        @Override
-        public boolean doesGuiPauseGame() { return false; }
-    }
-
-    private final class TreeComparisonScreen extends GuiScreen {
-        private final GuiScreen parent;
-        private final RecipeTreeProgress.RecipeHistoryEntry leftEntry;
-        private final RecipeTreeProgress.RecipeHistoryEntry rightEntry;
-        private final List<List<RecipeTreeComparison.Difference>> lists =
-                new ArrayList<List<RecipeTreeComparison.Difference>>();
-        private final int[] scrollRows = new int[3];
-        private final boolean compareUsingByproducts = useByproducts;
-        private int selectedTab;
-        private String failure;
-
-        private TreeComparisonScreen(
-                GuiScreen parent,
-                RecipeTreeProgress.RecipeHistoryEntry leftEntry,
-                RecipeTreeProgress.RecipeHistoryEntry rightEntry) {
-            this.parent = parent;
-            this.leftEntry = leftEntry;
-            this.rightEntry = rightEntry;
+        private void compare() {
+            if (!comparisonMode) {
+                comparisonMode = true;
+                comparisonStatus = text("history.same_output");
+                refresh();
+                return;
+            }
+            if (comparisonEntries.size() != 2) {
+                comparisonStatus = text("history.exactly_two");
+                return;
+            }
+            List<Integer> chosen = new ArrayList<Integer>(new TreeSet<Integer>(comparisonEntries));
             try {
-                RecipeTreeModel a = RecipeTreeModel.restoreForComparison(bridge, leftEntry);
-                RecipeTreeModel b = RecipeTreeModel.restoreForComparison(bridge, rightEntry);
-                if (a == null || b == null) throw new IllegalStateException("A saved tree is unavailable in this pack");
-                RecipeTreeModel.Summary left = a.summarize(compareUsingByproducts);
-                RecipeTreeModel.Summary right = b.summarize(compareUsingByproducts);
-                lists.add(RecipeTreeComparison.differences(RecipeTreeComparison.types(left), RecipeTreeComparison.types(right)));
-                lists.add(RecipeTreeComparison.differences(RecipeTreeComparison.items(left.materials), RecipeTreeComparison.items(right.materials)));
-                lists.add(RecipeTreeComparison.differences(RecipeTreeComparison.items(left.byproducts), RecipeTreeComparison.items(right.byproducts)));
+                RecipeTreeModel older = RecipeTreeModel.restoreForComparison(bridge, history.get(chosen.get(0)));
+                RecipeTreeModel newer = RecipeTreeModel.restoreForComparison(bridge, history.get(chosen.get(1)));
+                if (older == null || newer == null) {
+                    comparisonStatus = text("history.selected_unavailable");
+                    return;
+                }
+                mc.displayGuiScreen(new TreeComparisonScreen(
+                        this, chosen.get(0), chosen.get(1), older, newer));
             } catch (RuntimeException error) {
-                failure = "Cannot compare complete trees: " + error.getMessage();
-                JeiExportMod.LOGGER.error("[jeiexport] Could not compare saved trees {} and {}",
-                        historyName(leftEntry), historyName(rightEntry), error);
+                JeiExportMod.LOGGER.error("[jeiexport] Could not compare two saved trees", error);
+                comparisonStatus = text("compare.failed", "reason", error.getMessage());
             }
         }
 
-        @Override
-        public void initGui() {
-            buttonList.clear();
-            buttonList.add(new GuiButton(501, width - 92, height - 30, 80, 20, "Back"));
-            int tabWidth = Math.min(102, (width - 36) / 3);
-            for (int index = 0; index < 3; index++) {
-                String label = SummaryTab.values()[index].label;
-                String counted = label + (failure == null ? " (" + lists.get(index).size() + ")" : "");
-                GuiButton tab = new GuiButton(502 + index, 18 + index * tabWidth, 70, tabWidth - 4, 20,
-                        fontRenderer.getStringWidth(counted) <= tabWidth - 12 ? counted : label);
-                tab.enabled = failure == null && index != selectedTab;
-                buttonList.add(tab);
-            }
-        }
-
-        @Override
-        protected void actionPerformed(GuiButton button) throws IOException {
-            if (button.id == 501) mc.displayGuiScreen(parent);
-            else if (button.id >= 502 && button.id <= 504) {
-                selectedTab = button.id - 502;
-                initGui();
-            }
-        }
-
-        @Override
-        public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-            drawGradientRect(0, 0, width, height, 0xA0000000, 0xC0000000);
-            Gui.drawRect(8, 8, width - 8, height - 8, 0xED111718);
-            Gui.drawRect(8, 8, width - 8, 10, 0xFF55B947);
-            fontRenderer.drawString("Compare recipe trees", 18, 20, 0xFFF0F0F0);
-            String leftName = historyName(leftEntry);
-            String rightName = historyName(rightEntry);
-            fontRenderer.drawString(trim("A: " + leftName + " x" + leftEntry.getAmount(), width / 2 - 30), 20, 40, 0xFFB9D8B3);
-            fontRenderer.drawString(trim("B: " + rightName + " x" + rightEntry.getAmount(), width / 2 - 30), width / 2 + 10, 40, 0xFFB9D8B3);
-            fontRenderer.drawString(trim("Byproduct usage: " + (compareUsingByproducts ? "ON" : "OFF")
-                    + " - comparing saved amounts", width - 40), 20, 55, 0xFFADB9AA);
-            if (failure != null) {
-                fontRenderer.drawSplitString(failure, 20, 108, width - 40, 0xFFFFAAAA);
+        private void toggleComparisonEntry(int entryIndex) {
+            comparisonStatus = "";
+            refresh();
+            if (comparisonEntries.remove(entryIndex)) return;
+            if (!comparisonEntries.isEmpty() && !history.get(comparisonEntries.iterator().next()).getItemIdentity()
+                    .equals(history.get(entryIndex).getItemIdentity())) {
+                comparisonStatus = text("history.choose_same_output");
+            } else if (comparisonEntries.size() >= 2) {
+                comparisonStatus = text("history.already_two");
             } else {
-                List<RecipeTreeComparison.Difference> differences = lists.get(selectedTab);
-                int aRight = width * 60 / 100;
-                int bRight = width * 77 / 100;
-                int deltaRight = width - 24;
-                fontRenderer.drawString(selectedTab == 0 ? "Recipe type" : "Item / resource", 20, 100, 0xFFE4E7E2);
-                comparisonNumber("A", aRight, 100, 0xFFE4E7E2);
-                comparisonNumber("B", bRight, 100, 0xFFE4E7E2);
-                comparisonNumber("B - A", deltaRight, 100, 0xFFE4E7E2);
-                int visible = Math.max(0, (height - 42 - 116) / 24);
-                int maximum = summaryMaximumScroll(differences.size(), visible);
-                scrollRows[selectedTab] = clamp(scrollRows[selectedTab], 0, maximum);
-                RecipeTreeComparison.Difference hovered = null;
-                if (differences.isEmpty()) fontRenderer.drawString("No differences in this list", 20, 122, 0xFFB9D8B3);
-                for (int index = scrollRows[selectedTab]; index < differences.size()
-                        && index < scrollRows[selectedTab] + visible; index++) {
-                    RecipeTreeComparison.Difference row = differences.get(index);
-                    int y = 116 + (index - scrollRows[selectedTab]) * 24;
-                    boolean over = contains(18, y, width - 38, 22, mouseX, mouseY);
-                    Gui.drawRect(18, y, width - 20, y + 22, over ? 0xFF35473B : 0x552B382F);
-                    if (row.entry.icon != null) safeRenderIngredient(row.entry.icon, 22, y + 3, "comparison");
-                    fontRenderer.drawString(trim(row.entry.name, width * 40 / 100 - 44), 44, y + 7, 0xFFE4E7E2);
-                    comparisonNumber(trim(RecipeTreeModel.formatAmount(row.left), width * 16 / 100), aRight, y + 7, 0xFFE4E7E2);
-                    comparisonNumber(trim(RecipeTreeModel.formatAmount(row.right), width * 16 / 100), bRight, y + 7, 0xFFE4E7E2);
-                    String change = (row.change.signum() > 0 ? "+" : "") + RecipeTreeModel.formatAmount(row.change);
-                    comparisonNumber(trim(change, width * 16 / 100), deltaRight, y + 7,
-                            row.change.signum() > 0 ? 0xFFF0C879 : 0xFF8BCBE8);
-                    if (over) hovered = row;
-                }
-                if (visible > 0) drawScrollbar(width - 16, 116, 116 + visible * 24,
-                        scrollRows[selectedTab] * 24, differences.size() * 24);
-                if (hovered != null) {
-                    List<String> tooltip = new ArrayList<String>();
-                    if (hovered.entry.icon != null) tooltip.addAll(safeTooltip(hovered.entry.icon, "comparison-tooltip"));
-                    else tooltip.add(hovered.entry.name);
-                    tooltip.add("A: " + RecipeTreeModel.formatAmount(hovered.left));
-                    tooltip.add("B: " + RecipeTreeModel.formatAmount(hovered.right));
-                    tooltip.add("Change (B - A): " + (hovered.change.signum() > 0 ? "+" : "")
-                            + RecipeTreeModel.formatAmount(hovered.change));
-                    drawHoveringText(tooltip, mouseX, mouseY);
-                }
+                comparisonEntries.add(entryIndex);
             }
-            super.drawScreen(mouseX, mouseY, partialTicks);
         }
 
-        private void comparisonNumber(String text, int right, int y, int color) {
-            fontRenderer.drawString(text, right - fontRenderer.getStringWidth(text), y, color);
+        /** Trees saved by an earlier version, or on another device, are counted one at a time. */
+        @Override
+        public void updateScreen() {
+            for (int entryIndex = history.size() - 1; entryIndex >= 0; entryIndex--) {
+                RecipeTreeProgress.RecipeHistoryEntry entry = history.get(entryIndex);
+                if (entry.getNodeCount() > 0 || uncountable.contains(entry)) continue;
+                int nodes = RecipeTreeModel.countNodes(bridge, entry);
+                if (nodes > 0) {
+                    history.set(entryIndex, entry.withNodeCount(nodes));
+                    countedSome = true;
+                } else {
+                    uncountable.add(entry);
+                }
+                return;
+            }
+            if (countedSome) {
+                countedSome = false;
+                persistHistory(currentOrStoredEntry());
+            }
         }
 
         @Override
         public void handleMouseInput() throws IOException {
             super.handleMouseInput();
-            if (failure != null) return;
-            int visible = Math.max(0, (height - 42 - 116) / 24);
-            scrollRows[selectedTab] = scrollSummaryRows(scrollRows[selectedTab], Mouse.getEventDWheel(),
-                    summaryMaximumScroll(lists.get(selectedTab).size(), visible));
+            scroll = scrollAfterWheel(scroll, Mouse.getEventDWheel(), contentHeight, cardsBottom - cardsTop);
         }
 
         @Override
-        protected void keyTyped(char typedChar, int keyCode) throws IOException {
-            if (RecipeTreeScreen.this.openInventoryIfPressed(keyCode)) return;
-            if (keyCode == Keyboard.KEY_ESCAPE) mc.displayGuiScreen(parent);
-            else super.keyTyped(typedChar, keyCode);
+        void close() {
+            mc.displayGuiScreen(RecipeTreeScreen.this);
         }
-
-        @Override
-        public boolean doesGuiPauseGame() { return false; }
     }
 
-    private final class ShareInstructionsScreen extends GuiScreen {
-        private static final int BUTTON_DONE = 601;
-        private static final int BUTTON_OPEN_FOLDER = 602;
-        private static final int BUTTON_COPY_TREE = 603;
-        private static final int DIALOG_MAX_WIDTH = 430;
-        private static final int DIALOG_HEIGHT = 154;
+    /** One line of a comparison: what differs, and how it was and is. */
+    private static final class ComparisonRow {
+        private final String group;
+        private final String name;
+        private final String before;
+        private final String after;
+
+        private ComparisonRow(String group, String name, String before, String after) {
+            this.group = group;
+            this.name = name;
+            this.before = before;
+            this.after = after;
+        }
+    }
+
+    private static List<ComparisonRow> compareTrees(
+            RecipeTreeModel older, RecipeTreeModel newer, boolean useByproducts) {
+        List<ComparisonRow> rows = new ArrayList<ComparisonRow>();
+        Map<String, RecipeTreeProgress.RecipeHistorySelection> before = nodesByPlace(older);
+        Map<String, RecipeTreeProgress.RecipeHistorySelection> after = nodesByPlace(newer);
+        Set<String> places = new LinkedHashSet<String>(before.keySet());
+        places.addAll(after.keySet());
+        for (String place : places) {
+            RecipeTreeProgress.RecipeHistorySelection was = before.get(place);
+            RecipeTreeProgress.RecipeHistorySelection is = after.get(place);
+            if (sameChoice(was, is)) continue;
+            String name = was == null || is != null && sameIngredient(was, is) ? is.getIngredientName()
+                    : is == null ? was.getIngredientName()
+                    : was.getIngredientName() + " → " + is.getIngredientName();
+            rows.add(new ComparisonRow(text("compare.recipe_choices"), name, choiceLabel(was), choiceLabel(is)));
+        }
+        RecipeTreeModel.Summary left = older.summarize(useByproducts);
+        RecipeTreeModel.Summary right = newer.summarize(useByproducts);
+        addAmounts(rows, text("panel.materials"),
+                RecipeTreeComparison.items(left.materials), RecipeTreeComparison.items(right.materials));
+        addAmounts(rows, text("compare.types"),
+                RecipeTreeComparison.types(left), RecipeTreeComparison.types(right));
+        addAmounts(rows, text("panel.byproducts"),
+                RecipeTreeComparison.items(left.byproducts), RecipeTreeComparison.items(right.byproducts));
+        return rows;
+    }
+
+    private static Map<String, RecipeTreeProgress.RecipeHistorySelection> nodesByPlace(RecipeTreeModel tree) {
+        Map<String, RecipeTreeProgress.RecipeHistorySelection> nodes =
+                new LinkedHashMap<String, RecipeTreeProgress.RecipeHistorySelection>();
+        for (RecipeTreeProgress.RecipeHistorySelection node : tree.everyNode()) {
+            nodes.put(node.getRootIndex() + ":" + node.getPath(), node);
+        }
+        return nodes;
+    }
+
+    private static boolean sameIngredient(
+            RecipeTreeProgress.RecipeHistorySelection left, RecipeTreeProgress.RecipeHistorySelection right) {
+        return Objects.equals(left.getIngredientIdentity(), right.getIngredientIdentity());
+    }
+
+    private static boolean sameChoice(
+            RecipeTreeProgress.RecipeHistorySelection left, RecipeTreeProgress.RecipeHistorySelection right) {
+        return left != null && right != null && sameIngredient(left, right)
+                && Objects.equals(left.getRecipeIdentity(), right.getRecipeIdentity())
+                && left.isReusableInput() == right.isReusableInput();
+    }
+
+    private static String choiceLabel(RecipeTreeProgress.RecipeHistorySelection choice) {
+        if (choice == null) return text("compare.not_in_tree");
+        String recipe = choice.getRecipeIdentity();
+        if (recipe == null || recipe.trim().isEmpty()) {
+            return text(choice.isReusableInput() ? "compare.reusable_input" : "common.no_recipe");
+        }
+        String type = choice.getRecipeTypeIdentity();
+        if (type == null || type.trim().isEmpty()) type = text("compare.recipe");
+        recipe = recipe.substring(recipe.indexOf('|') + 1);
+        int namespace = recipe.indexOf(':');
+        if (namespace + 1 < recipe.length()) recipe = recipe.substring(namespace + 1);
+        return text(choice.isReusableInput() ? "compare.choice_reusable" : "compare.choice",
+                "type", type, "recipe", recipe);
+    }
+
+    private static void addAmounts(List<ComparisonRow> rows, String group,
+            List<RecipeTreeComparison.Amount> older, List<RecipeTreeComparison.Amount> newer) {
+        for (RecipeTreeComparison.Difference difference : RecipeTreeComparison.differences(older, newer)) {
+            rows.add(new ComparisonRow(group, difference.entry.name,
+                    comparedAmount(difference.left), comparedAmount(difference.right)));
+        }
+    }
+
+    private static String comparedAmount(BigDecimal amount) {
+        return amount.signum() == 0 ? "—" : RecipeTreeModel.formatAmount(amount);
+    }
+
+    private final class TreeComparisonScreen extends PanelScreen {
+        private static final int HEADER_HEIGHT = 70;
+        private static final int FOOTER_HEIGHT = 30;
+        private static final int GROUP_HEIGHT = 18;
+        private static final int ROW_HEIGHT = 22;
+
         private final GuiScreen parent;
-        private final Path file;
-        private final String recipeTreeJson;
-        private int dialogLeft;
-        private int dialogRight;
-        private int dialogTop;
-        private int dialogBottom;
+        private final int olderIndex;
+        private final int newerIndex;
+        private final RecipeTreeModel older;
+        private final RecipeTreeModel newer;
+        private final List<ComparisonRow> rows;
+        private int listTop;
+        private int listBottom;
+        private int scroll;
+        private int contentHeight;
 
-        private ShareInstructionsScreen(GuiScreen parent, Path file, String recipeTreeJson) {
+        private TreeComparisonScreen(GuiScreen parent, int olderIndex, int newerIndex,
+                RecipeTreeModel older, RecipeTreeModel newer) {
             this.parent = parent;
-            this.file = file;
-            this.recipeTreeJson = recipeTreeJson;
+            this.olderIndex = olderIndex;
+            this.newerIndex = newerIndex;
+            this.older = older;
+            this.newer = newer;
+            this.rows = compareTrees(older, newer, useByproducts);
         }
 
         @Override
-        public void initGui() {
-            buttonList.clear();
-            int dialogWidth = Math.min(DIALOG_MAX_WIDTH, Math.max(300, width - 40));
-            dialogLeft = (width - dialogWidth) / 2;
-            dialogRight = dialogLeft + dialogWidth;
-            dialogTop = (height - DIALOG_HEIGHT) / 2;
-            dialogBottom = dialogTop + DIALOG_HEIGHT;
-
-            int gap = SHARE_DIALOG_BUTTON_GAP;
-            int doneWidth = SHARE_DIALOG_DONE_WIDTH;
-            int actionWidth = shareDialogActionWidth(dialogWidth);
-            int rowWidth = actionWidth * 2 + doneWidth + gap * 2;
-            int buttonX = dialogLeft + (dialogWidth - rowWidth) / 2;
-            int buttonY = dialogBottom - 32;
-            buttonList.add(new GuiButton(BUTTON_COPY_TREE, buttonX, buttonY,
-                    actionWidth, 20, "Copy recipe tree"));
-            buttonList.add(new GuiButton(BUTTON_OPEN_FOLDER, buttonX + actionWidth + gap,
-                    buttonY, actionWidth, 20, "Open share folder"));
-            buttonList.add(new GuiButton(BUTTON_DONE,
-                    buttonX + actionWidth * 2 + gap * 2, buttonY, doneWidth, 20, "Done"));
-        }
-
-        @Override
-        protected void actionPerformed(GuiButton button) throws IOException {
-            if (button.id == BUTTON_DONE) {
-                mc.displayGuiScreen(parent);
-            } else if (button.id == BUTTON_OPEN_FOLDER) {
-                openShareFolder(file);
-            } else if (button.id == BUTTON_COPY_TREE) {
-                setClipboardString(recipeTreeJson);
-                button.displayString = "Copied!";
+        void layOut() {
+            fillWindow();
+            listTop = top + HEADER_HEIGHT;
+            listBottom = top + panelHeight - FOOTER_HEIGHT;
+            contentHeight = rows.size() * ROW_HEIGHT;
+            String group = null;
+            for (ComparisonRow row : rows) {
+                if (!row.group.equals(group)) contentHeight += GROUP_HEIGHT;
+                group = row.group;
             }
+            int buttonTop = top + panelHeight - 26;
+            button(text("compare.open_older"), left + 10, buttonTop, 82, () -> open(olderIndex));
+            button(text("compare.open_newer"), left + 98, buttonTop, 82, () -> open(newerIndex));
+            button(text("common.back"), left + panelWidth - 68, buttonTop, 58, this::close);
+        }
+
+        private void open(int entryIndex) {
+            if (!openHistoryEntry(entryIndex)) close();
+        }
+
+        private String header(String key, int entryIndex, RecipeTreeModel tree) {
+            return text(key, "amount", history.get(entryIndex).getAmount(), "n", tree.nodeCount());
         }
 
         @Override
-        public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-            drawGradientRect(0, 0, width, height, 0xA0000000, 0xC0000000);
-            Gui.drawRect(dialogLeft, dialogTop, dialogRight, dialogBottom, 0xF0111718);
-            Gui.drawRect(dialogLeft, dialogTop, dialogRight, dialogTop + 2, 0xFF55B947);
-            drawCenteredString(fontRenderer, "Recipe tree ready", width / 2,
-                    dialogTop + 14, 0xFFF0F0F0);
-            fontRenderer.drawSplitString(
-                    "A portable copy was saved in config/recipe-tree-shares. Copy the recipe "
-                            + "tree to send it directly, or open the folder to share the file.",
-                    dialogLeft + 16, dialogTop + 36,
-                    dialogRight - dialogLeft - 32, 0xFFC9D1C7);
-            String fileName = file == null || file.getFileName() == null
-                    ? "" : file.getFileName().toString();
-            if (!fileName.isEmpty()) {
-                drawCenteredString(fontRenderer, trim(fileName, dialogRight - dialogLeft - 32),
-                        width / 2, dialogBottom - 51, 0xFF8E9A91);
+        void draw(int mouseX, int mouseY) {
+            fontRenderer.drawString(text("compare.title"), left + 10, top + 10, 0xffffffff);
+            String subtitle = counted("compare.differences", rows.size(),
+                    "item", historyName(history.get(olderIndex)));
+            line(subtitle, left + 10, top + 24, panelWidth - 20, 0xffaeb7aa);
+            int labelWidth = Math.max(90, (panelWidth - 20) * 46 / 100);
+            int valueWidth = Math.max(1, (panelWidth - 20 - labelWidth) / 2);
+            int oldLeft = left + 10 + labelWidth;
+            int newLeft = oldLeft + valueWidth;
+            line(header("compare.older", olderIndex, older), oldLeft + 4, top + 48, valueWidth - 8, 0xffc5d0c1);
+            line(header("compare.newer", newerIndex, newer), newLeft + 4, top + 48, valueWidth - 8, 0xffc5d0c1);
+
+            int listLeft = left + 8;
+            int listRight = left + panelWidth - 8;
+            scroll = clampScroll(scroll, contentHeight, listBottom - listTop);
+            enableScissor(listLeft, listTop, listRight, listBottom);
+            try {
+                if (rows.isEmpty()) {
+                    drawCenteredString(fontRenderer, text("compare.identical"),
+                            left + panelWidth / 2, listTop + 24, 0xffc5d0c1);
+                }
+                int y = listTop - scroll;
+                String group = null;
+                for (int index = 0; index < rows.size() && y < listBottom; index++) {
+                    ComparisonRow row = rows.get(index);
+                    if (!row.group.equals(group)) {
+                        group = row.group;
+                        Gui.drawRect(listLeft, y, listRight, y + GROUP_HEIGHT, 0xff31412f);
+                        fontRenderer.drawString(group, left + 12, y + 5, 0xffd7e8d2);
+                        y += GROUP_HEIGHT;
+                    }
+                    if (y + ROW_HEIGHT > listTop) {
+                        Gui.drawRect(listLeft, y, listRight, y + ROW_HEIGHT,
+                                index % 2 == 0 ? 0xff202420 : 0xff252a25);
+                        line(row.name, left + 12, y + 7, labelWidth - 12, 0xffffffff);
+                        line(row.before, oldLeft + 4, y + 7, valueWidth - 8, 0xffd8c3ad);
+                        line(row.after, newLeft + 4, y + 7, valueWidth - 8, 0xffbfe6b3);
+                    }
+                    y += ROW_HEIGHT;
+                }
+            } finally {
+                GL11.glDisable(GL11.GL_SCISSOR_TEST);
             }
-            super.drawScreen(mouseX, mouseY, partialTicks);
+            drawPanelScrollbar(listTop, listBottom, scroll, contentHeight);
+        }
+
+        private void line(String words, int x, int y, int maximumWidth, int color) {
+            fontRenderer.drawString(fontRenderer.trimStringToWidth(words, Math.max(1, maximumWidth)), x, y, color);
         }
 
         @Override
-        protected void keyTyped(char typedChar, int keyCode) throws IOException {
-            if (RecipeTreeScreen.this.openInventoryIfPressed(keyCode)) return;
-            if (keyCode == Keyboard.KEY_ESCAPE) mc.displayGuiScreen(parent);
-            else super.keyTyped(typedChar, keyCode);
+        public void handleMouseInput() throws IOException {
+            super.handleMouseInput();
+            scroll = scrollAfterWheel(scroll, Mouse.getEventDWheel(), contentHeight, listBottom - listTop);
         }
 
         @Override
-        public boolean doesGuiPauseGame() { return false; }
+        void close() {
+            mc.displayGuiScreen(parent);
+        }
     }
 
     private RecipeTreeViewerBridge.Ingredient primaryOutput(
@@ -4567,11 +4661,14 @@ public final class RecipeTreeScreen extends GuiScreen {
     }
 
     private String historyName(RecipeTreeProgress.RecipeHistoryEntry entry) {
+        RecipeTreeViewerBridge.Ingredient ingredient =
+                entry == null ? null : bridge.findIngredient(entry.getItemIdentity());
+        if (ingredient != null) return ingredient.getDisplayName();
         if (entry != null && !entry.getRoots().isEmpty()) {
             String name = entry.getRoots().get(0).getIngredientName();
             if (name != null && !name.isEmpty()) return name;
         }
-        return entry == null ? "Unavailable tree" : entry.getItemIdentity();
+        return entry == null ? text("history.unknown_item") : entry.getItemIdentity();
     }
 
     private static final class ScreenRect {
@@ -4888,15 +4985,6 @@ public final class RecipeTreeScreen extends GuiScreen {
         }
     }
 
-    private static final class TreeFileHitbox extends Hitbox {
-        private final Path file;
-
-        private TreeFileHitbox(Path file, int left, int top, int width, int height) {
-            super(left, top, width, height);
-            this.file = file;
-        }
-    }
-
     enum NodeClickAction {
         NONE,
         SELECT_RECIPE,
@@ -4905,14 +4993,14 @@ public final class RecipeTreeScreen extends GuiScreen {
     }
 
     private enum SummaryTab {
-        TYPES("Types"),
-        MATERIALS("Materials"),
-        BYPRODUCTS("Byproducts");
+        TYPES("panel.types"),
+        MATERIALS("panel.materials"),
+        BYPRODUCTS("panel.byproducts");
 
         private final String label;
 
-        SummaryTab(String label) {
-            this.label = label;
+        SummaryTab(String key) {
+            this.label = text(key);
         }
     }
 
@@ -4952,44 +5040,57 @@ public final class RecipeTreeScreen extends GuiScreen {
             return result;
         }
 
-        private int take(int preferredWidth) {
-            int width = Math.max(20, Math.min(preferredWidth, right - left));
-            if (x != left && x + width > right) {
-                x = left;
-                rowY += TOOLBAR_BUTTON_HEIGHT + 4;
-            }
-            return x;
-        }
-
-        private void advance(int width) {
-            x += width + 4;
-        }
-
-        private int getRowY() { return rowY; }
-
         private int getBottom() { return rowY + TOOLBAR_BUTTON_HEIGHT; }
     }
 
-    private final class ClockButton extends GuiButton {
+    /** Opens History; the clock is drawn the same way in every Minecraft version. */
+    private static final class ClockButton extends GuiButton {
         private ClockButton(int id, int x, int y) {
-            super(id, x, y, 22, 20, "");
+            super(id, x, y, 22, TOOLBAR_BUTTON_HEIGHT, "");
         }
 
         @Override
         public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+            super.drawButton(minecraft, mouseX, mouseY, partialTicks);
+            if (visible) drawClock(x + width / 2 - 8, y + height / 2 - 8, enabled ? 0xffffffff : 0xffa0a0a0);
+        }
+    }
+
+    private static void drawClock(int left, int top, int color) {
+        drawClockShape(left + 1, top + 1, 0xff3f3f3f);
+        drawClockShape(left, top, color);
+    }
+
+    /** A 16x16 clock outline with simple L-shaped hands. */
+    private static void drawClockShape(int left, int top, int color) {
+        for (int[] part : CLOCK) {
+            Gui.drawRect(left + part[0], top + part[1], left + part[2], top + part[3], color);
+        }
+    }
+
+    /** The game's own recipe book, framed while only discovered recipes are shown. */
+    private final class BookButton extends GuiButton {
+        private final ItemStack book = new ItemStack(Items.KNOWLEDGE_BOOK);
+
+        private BookButton(int id, int x, int y) {
+            super(id, x, y, 22, TOOLBAR_BUTTON_HEIGHT, "");
+        }
+
+        @Override
+        public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+            super.drawButton(minecraft, mouseX, mouseY, partialTicks);
             if (!visible) return;
-            hovered = mouseX >= x && mouseY >= y && mouseX < x + width
-                    && mouseY < y + height;
-            int face = hovered ? 0xFF899089 : 0xFF777D77;
-            Gui.drawRect(x + 3, y + 3, x + 19, y + 19, 0x99000000);
-            // A low-pixel 16x16 circle with an L-shaped clock hand and normal button shadow.
-            Gui.drawRect(x + 5, y + 2, x + 17, y + 18, face);
-            Gui.drawRect(x + 3, y + 5, x + 19, y + 15, face);
-            Gui.drawRect(x + 4, y + 3, x + 18, y + 17, face);
-            Gui.drawRect(x + 6, y + 4, x + 16, y + 16, 0xFF2E332E);
-            Gui.drawRect(x + 8, y + 6, x + 14, y + 14, face);
-            Gui.drawRect(x + 10, y + 7, x + 12, y + 13, 0xFFFFFFFF);
-            Gui.drawRect(x + 10, y + 11, x + 15, y + 13, 0xFFFFFFFF);
+            RenderHelper.enableGUIStandardItemLighting();
+            minecraft.getRenderItem().renderItemAndEffectIntoGUI(book, x + width / 2 - 8, y + height / 2 - 8);
+            RenderHelper.disableStandardItemLighting();
+            GlStateManager.color(1F, 1F, 1F, 1F);
+            if (!recipeBookMode) return;
+            int right = x + width;
+            int bottom = y + height;
+            Gui.drawRect(x, y, right, y + 1, 0xff9fcf7f);
+            Gui.drawRect(x, bottom - 1, right, bottom, 0xff9fcf7f);
+            Gui.drawRect(x, y, x + 1, bottom, 0xff9fcf7f);
+            Gui.drawRect(right - 1, y, right, bottom, 0xff9fcf7f);
         }
     }
 

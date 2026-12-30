@@ -4,26 +4,24 @@ import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
-import net.minecraft.client.renderer.GlStateManager;
-import org.lwjgl.Sys;
 import org.lwjgl.input.Keyboard;
 
-import java.awt.Desktop;
 import java.io.IOException;
-import java.net.URI;
 
-/** Creates, enters and shows the code that keeps trees here in step with the website and the app. */
+import static com.recipetree.text.RecipeTreeText.counted;
+import static com.recipetree.text.RecipeTreeText.text;
+
+/** Shows the code that keeps this pack's trees in step with the website and the app. */
 final class RecipeTreeSyncScreen extends GuiScreen {
-    private static final int BUTTON_EVERY_WORLD = 801;
-    private static final int BUTTON_THIS_WORLD = 802;
-    private static final int BUTTON_CONNECT = 803;
-    private static final int BUTTON_BACK = 804;
-    private static final int BUTTON_COPY = 805;
-    private static final int BUTTON_WEBSITE = 806;
-    private static final int BUTTON_SYNC = 807;
-    private static final int BUTTON_CHANGE = 808;
-    private static final int BUTTON_DISCONNECT = 809;
-    private static final int BUTTON_DONE = 810;
+    private static final int BUTTON_COPY = 801;
+    private static final int BUTTON_WEBSITE = 802;
+    private static final int BUTTON_GET = 803;
+    private static final int BUTTON_HAVE = 804;
+    private static final int BUTTON_DISCONNECT = 805;
+    private static final int BUTTON_RECONNECT = 806;
+    private static final int BUTTON_CONNECT = 807;
+    private static final int BUTTON_BACK = 808;
+    private static final int BUTTON_DONE = 809;
     private static final int TEXT = 0xffc5d0c1;
     private static final int GOOD = 0xffb8d7aa;
     private static final int WARNING = 0xffe0b36a;
@@ -31,22 +29,25 @@ final class RecipeTreeSyncScreen extends GuiScreen {
     private final GuiScreen parent;
     /** Reports every tree in History to the code now in use. */
     private final Runnable reportTrees;
+    private final RecipeTreeSyncCode code = RecipeTreeSyncClient.code();
+    private final RecipeTreeSync sync = code.sync();
     /** The {@link RecipeTreeSync#linkId} whose trees were last reported. */
-    private long reportedLink = RecipeTreeSyncClient.get().linkId();
-    private final RecipeTreeSyncWorlds worlds = RecipeTreeSyncClient.worlds();
+    private long reportedLink = sync.linkId();
     private RecipeTreeSync.Status shown;
     private String layout = "";
-    /** Picking a code, either because there is none yet or to change the current one. */
-    private boolean choosing;
+    /** Typing a code from another device instead of looking at this one's. */
+    private boolean typing;
+    private boolean asked;
     private boolean confirmDisconnect;
     private String notice = "";
     private String typedCode = "";
-    /** Present only while picking a code. */
+    /** Present only while typing a code. */
     private GuiTextField codeField;
     private int left;
     private int top;
     private int panelWidth;
     private int panelHeight;
+    private int codeTop;
 
     RecipeTreeSyncScreen(GuiScreen parent, Runnable reportTrees) {
         this.parent = parent;
@@ -57,15 +58,19 @@ final class RecipeTreeSyncScreen extends GuiScreen {
     public void initGui() {
         Keyboard.enableRepeatEvents(true);
         buttonList.clear();
-        shown = worlds.active().status();
+        if (!asked && !sync.attached() && !code.left()) code.create(RecipeTreeSyncClient.deviceName());
+        asked = true;
+        shown = sync.status();
         layout = layoutKey();
         panelWidth = Math.min(430, Math.max(220, width - 24));
-        panelHeight = Math.min(210, Math.max(150, height - 24));
+        panelHeight = Math.min(200, Math.max(150, height - 24));
         left = (width - panelWidth) / 2;
         top = (height - panelHeight) / 2;
+        codeTop = top + 38 + fontRenderer.listFormattedStringToWidth(intro(), panelWidth - 28).size()
+                * fontRenderer.FONT_HEIGHT;
         codeField = null;
-        if (picking()) addPickingButtons(); else addConnectedButtons();
-        button(BUTTON_DONE, "Done", left + panelWidth - 74, top + panelHeight - 26, 60);
+        if (typing) addTypingWidgets(); else addCodeWidgets();
+        button(BUTTON_DONE, text("common.done"), left + panelWidth - 74, top + panelHeight - 26, 60);
     }
 
     @Override
@@ -73,8 +78,8 @@ final class RecipeTreeSyncScreen extends GuiScreen {
         Keyboard.enableRepeatEvents(false);
     }
 
-    private boolean picking() {
-        return choosing || !worlds.active().attached();
+    private String intro() {
+        return text(typing ? "sync.code_intro" : "sync.intro");
     }
 
     private GuiButton button(int id, String label, int x, int y, int buttonWidth) {
@@ -83,81 +88,67 @@ final class RecipeTreeSyncScreen extends GuiScreen {
         return button;
     }
 
-    private void addPickingButtons() {
-        boolean ready = !worlds.connecting();
-        int half = (panelWidth - 34) / 2;
-        int y = top + panelHeight - 78;
-        button(BUTTON_EVERY_WORLD, returnsToEveryWorldCode() ? "Use the every-world code" : "New code: every world",
-                left + 14, y, half).enabled = ready;
-        button(BUTTON_THIS_WORLD, "New code: this world only", left + 20 + half, y, half).enabled = ready;
-        codeField = new GuiTextField(820, fontRenderer, left + 15, y + 27, half - 2, 18);
+    private void addTypingWidgets() {
+        codeField = new GuiTextField(820, fontRenderer, left + 15, codeTop + 1, 140, 18);
         codeField.setMaxStringLength(16);
         codeField.setText(typedCode);
-        button(BUTTON_CONNECT, "Connect", left + 20 + half, y + 26, 80).enabled = ready;
-        if (worlds.active().attached()) button(BUTTON_BACK, "Back", left + 14, y + 52, 60);
+        codeField.setFocused(true);
+        button(BUTTON_CONNECT, text("sync.connect"), left + 162, codeTop, 80).enabled = !code.connecting();
+        button(BUTTON_BACK, text("common.back"), left + 14, top + panelHeight - 26, 60);
     }
 
-    private void addConnectedButtons() {
+    private void addCodeWidgets() {
+        boolean ready = !code.connecting();
+        int half = (panelWidth - 34) / 2;
+        if (shown.code() != null) {
+            button(BUTTON_COPY, shown.code(), left + 14, codeTop, half);
+            button(BUTTON_WEBSITE, text("sync.website"), left + 20 + half, codeTop, half);
+        } else if (ready) {
+            button(BUTTON_GET, text("sync.get_code"), left + 14, codeTop, half);
+        }
         int third = (panelWidth - 40) / 3;
         int y = top + panelHeight - 50;
-        int x = left + 14;
-        if (shown.code() != null) {
-            button(BUTTON_COPY, "Copy code", x, y, third);
-            button(BUTTON_WEBSITE, "Open website", x + third + 6, y, third);
+        button(BUTTON_HAVE, text("sync.have_code"), left + 14, y, third).enabled = ready;
+        if (sync.attached()) {
+            button(BUTTON_DISCONNECT, text(confirmDisconnect ? "sync.disconnect_confirm" : "sync.disconnect"),
+                    left + 20 + third, y, third);
         }
-        button(BUTTON_SYNC, worlds.active().linked() ? "Sync now" : "Reconnect", x + (third + 6) * 2, y, third)
-                .enabled = !worlds.connecting();
-        button(BUTTON_CHANGE, "Change code", x, y + 24, third);
-        button(BUTTON_DISCONNECT, confirmDisconnect ? "Confirm" : "Disconnect", x + third + 6, y + 24, third);
-    }
-
-    /** This world has its own code and the install also has one for every world to go back to. */
-    private boolean returnsToEveryWorldCode() {
-        return worlds.worldHasOwnCode() && worlds.hasCodeForEveryWorld();
+        if (shown.code() != null && !sync.linked()) {
+            button(BUTTON_RECONNECT, text("sync.reconnect"), left + 26 + third * 2, y, third).enabled = ready;
+        }
     }
 
     @Override
     protected void actionPerformed(GuiButton button) throws IOException {
         switch (button.id) {
-            case BUTTON_EVERY_WORLD:
-                if (returnsToEveryWorldCode()) {
-                    worlds.disconnect();
-                    finishChoosing();
-                } else {
-                    start(null);
-                }
+            case BUTTON_COPY:
+                setClipboardString(shown.code());
+                notice = text("sync.copied");
                 break;
-            case BUTTON_THIS_WORLD:
-                start(RecipeTreeSyncClient.worldName());
+            case BUTTON_WEBSITE:
+                setClipboardString(shown.code());
+                notice = text(RecipeTreeSyncClient.openWebsite("/link?code=" + shown.code())
+                        ? "sync.website_opened" : "sync.no_browser");
+                break;
+            case BUTTON_GET:
+                begin();
+                code.create(RecipeTreeSyncClient.deviceName());
+                initGui();
+                break;
+            case BUTTON_HAVE:
+                showTyping(true);
+                break;
+            case BUTTON_DISCONNECT:
+                disconnect();
+                break;
+            case BUTTON_RECONNECT:
+                join(shown.code());
                 break;
             case BUTTON_CONNECT:
                 join(typedCode);
                 break;
             case BUTTON_BACK:
-                finishChoosing();
-                break;
-            case BUTTON_COPY:
-                setClipboardString(shown.code());
-                notice = "Code copied.";
-                break;
-            case BUTTON_WEBSITE:
-                openWebsite();
-                break;
-            case BUTTON_SYNC:
-                if (worlds.active().linked()) {
-                    worlds.active().requestSync();
-                    notice = "";
-                } else {
-                    join(shown.code());
-                }
-                break;
-            case BUTTON_CHANGE:
-                choosing = true;
-                begin();
-                initGui();
-                break;
-            case BUTTON_DISCONNECT:
-                disconnect();
+                showTyping(false);
                 break;
             case BUTTON_DONE:
                 mc.displayGuiScreen(parent);
@@ -167,15 +158,9 @@ final class RecipeTreeSyncScreen extends GuiScreen {
         }
     }
 
-    private void start(String worldName) {
+    private void join(String typed) {
         begin();
-        worlds.create(worldName, RecipeTreeSyncClient.deviceName());
-        initGui();
-    }
-
-    private void join(String code) {
-        begin();
-        worlds.join(code, RecipeTreeSyncClient.deviceName());
+        code.join(typed, RecipeTreeSyncClient.deviceName());
         initGui();
     }
 
@@ -184,63 +169,42 @@ final class RecipeTreeSyncScreen extends GuiScreen {
         confirmDisconnect = false;
     }
 
-    private void finishChoosing() {
-        choosing = false;
+    private void showTyping(boolean show) {
+        begin();
+        typing = show;
         typedCode = "";
-        notice = "";
         initGui();
     }
 
     private void disconnect() {
         if (!confirmDisconnect) {
             confirmDisconnect = true;
-            notice = returnsToEveryWorldCode()
-                    ? "This world will sync with your every-world code instead. Press Confirm."
-                    : "Your trees stay here and on other devices. Press Confirm.";
+            notice = text("sync.disconnect_warning");
         } else {
-            boolean fallsBack = returnsToEveryWorldCode();
             confirmDisconnect = false;
-            worlds.disconnect();
-            notice = fallsBack ? "This world now uses your every-world code." : "Disconnected.";
+            code.disconnect();
+            notice = text("sync.disconnected");
         }
         initGui();
     }
 
-    private void openWebsite() {
-        String address = RecipeTreeSyncClient.origin() + "/link?code=" + shown.code();
-        try {
-            // The same route Minecraft 1.12.2 uses for chat links, with LWJGL's opener as fallback.
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                Desktop.getDesktop().browse(new URI(address));
-            } else {
-                Sys.openURL(address);
-            }
-            notice = "Press Connect on the page that opens.";
-        } catch (Exception error) {
-            JeiExportMod.LOGGER.warn("[jeiexport] Could not open the Recipe Tree website", error);
-            notice = "Could not open a browser. Copy the code instead.";
-        }
-    }
-
     /** Everything the choice of buttons depends on. */
     private String layoutKey() {
-        RecipeTreeSync sync = worlds.active();
-        return worlds.connecting() + "|" + sync.attached() + "|" + sync.linked() + "|" + sync.status().code();
+        return code.connecting() + "|" + sync.attached() + "|" + sync.linked() + "|" + sync.status().code();
     }
 
     @Override
     public void updateScreen() {
         if (codeField != null) codeField.updateCursorCounter();
-        RecipeTreeSync active = worlds.active();
-        if (active.linked() && reportedLink != active.linkId()) {
+        if (sync.linked() && reportedLink != sync.linkId()) {
             // Waiting until this screen closes would leave a device that types the code now empty.
-            reportedLink = active.linkId();
+            reportedLink = sync.linkId();
             reportTrees.run();
         }
-        String code = shown.code();
-        shown = worlds.active().status();
+        String before = shown.code();
+        shown = sync.status();
         if (layout.equals(layoutKey())) return;
-        if (shown.code() != null && !shown.code().equals(code)) finishChoosing();
+        if (shown.code() != null && !shown.code().equals(before)) showTyping(false);
         else initGui();
     }
 
@@ -249,76 +213,50 @@ final class RecipeTreeSyncScreen extends GuiScreen {
         drawDefaultBackground();
         Gui.drawRect(left, top, left + panelWidth, top + panelHeight, 0xf0181a1b);
         Gui.drawRect(left, top, left + panelWidth, top + 2, 0xff69a847);
-        fontRenderer.drawString("Sync world", left + 14, top + 12, 0xffffffff);
-        if (picking()) drawPicking(); else drawConnected();
+        fontRenderer.drawString(text("sync.title"), left + 14, top + 12, 0xffffffff);
+        paragraph(intro(), top + 30, TEXT);
+        int y = codeTop + 27;
+        if (code.connecting()) {
+            line(text(shown.code() == null && !typing ? "sync.making" : "sync.connecting"), y, GOOD);
+        } else if (!typing && sync.attached()) {
+            line(statusLine(), y, GOOD);
+        }
+        String problem = code.message() != null ? code.message() : typing ? null : shown.message();
+        if (!notice.isEmpty()) paragraph(notice, y + 14, GOOD);
+        else if (problem != null) paragraph(problem, y + 14, WARNING);
+        if (codeField != null) codeField.drawTextBox();
         super.drawScreen(mouseX, mouseY, partialTicks);
     }
 
-    private void drawPicking() {
-        paragraph("Trees you build here appear on the website and in the app, and trees from there "
-                + "appear in History here. Make a code, then type it under Sync world on the other device. "
-                + "No account needed.", top + 30, TEXT);
-        String problem = worlds.connecting() ? "Connecting…" : worlds.message();
-        if (problem == null) problem = notice;
-        paragraph(problem, top + panelHeight - 104, worlds.connecting() ? GOOD : WARNING);
-        if (codeField == null) return;
-        codeField.drawTextBox();
-        if (codeField.getText().isEmpty() && !codeField.isFocused()) {
-            fontRenderer.drawString("Or type a code", codeField.x + 4, codeField.y + 5, 0xff808080);
-        }
+    private void line(String words, int y, int color) {
+        fontRenderer.drawString(fontRenderer.trimStringToWidth(words, panelWidth - 28), left + 14, y, color);
     }
 
-    private void drawConnected() {
-        line(heading(), top + 30, 0xffffffff);
-        int y = top + 42;
-        if (shown.code() != null) {
-            GlStateManager.pushMatrix();
-            GlStateManager.translate(left + 14, y + 2, 0);
-            GlStateManager.scale(2.0F, 2.0F, 1.0F);
-            fontRenderer.drawString(shown.code(), 0, 0, 0xffffffff);
-            GlStateManager.popMatrix();
-            y += 24;
-        }
-        line(worlds.connecting() ? "Connecting…" : statusLine(), y, GOOD);
-        String problem = worlds.message() != null ? worlds.message() : shown.message();
-        if (!notice.isEmpty()) paragraph(notice, y + 14, GOOD);
-        else if (problem != null) paragraph(problem, y + 14, WARNING);
-        if (shown.code() != null && panelHeight >= 190) {
-            paragraph("Type this code under Sync world on the website or in the app. "
-                    + "Anyone with it can see and change these trees.", y + 38, TEXT);
-        }
-    }
-
-    private String heading() {
-        if (shown.code() == null) {
-            return "Linked to " + (shown.accountName() == null ? "your account" : shown.accountName());
-        }
-        return shown.worldName() == null ? "Code for every world of this pack"
-                : "Code for this world only: " + shown.worldName();
-    }
-
-    private void line(String text, int y, int color) {
-        fontRenderer.drawString(fontRenderer.trimStringToWidth(text, panelWidth - 28), left + 14, y, color);
-    }
-
-    private void paragraph(String text, int y, int color) {
-        fontRenderer.drawSplitString(text, left + 14, y, panelWidth - 28, color);
+    private void paragraph(String words, int y, int color) {
+        fontRenderer.drawSplitString(words, left + 14, y, panelWidth - 28, color);
     }
 
     private String statusLine() {
-        String trees = shown.accountTrees() + (shown.accountTrees() == 1 ? " tree" : " trees");
+        String trees = counted("sync.trees", shown.accountTrees());
+        String status;
         switch (shown.phase()) {
             case SYNCING:
-                return "Syncing… · " + trees;
+                status = text("sync.syncing", "trees", trees);
+                break;
             case OFFLINE:
-                return "Offline · " + shown.pending() + " waiting to upload";
+                status = text("sync.offline", "n", shown.pending());
+                break;
             case ERROR:
-                return "Sync needs attention";
+                status = text("sync.attention");
+                break;
             default:
-                return shown.pending() > 0
-                        ? shown.pending() + " waiting to upload · " + trees
-                        : shown.lastSyncedAtMillis() == 0 ? trees : "Up to date · " + trees;
+                status = shown.pending() > 0
+                        ? text("sync.waiting", "n", shown.pending(), "trees", trees)
+                        : shown.lastSyncedAtMillis() == 0 ? trees : text("sync.up_to_date", "trees", trees);
         }
+        if (shown.code() != null) return status;
+        String account = shown.accountName() == null ? text("sync.your_account") : shown.accountName();
+        return text("sync.linked_to", "account", account) + " · " + status;
     }
 
     @Override
@@ -334,7 +272,7 @@ final class RecipeTreeSyncScreen extends GuiScreen {
             return;
         }
         if (codeField != null && codeField.isFocused()) {
-            if (keyCode == Keyboard.KEY_RETURN && !worlds.connecting()) {
+            if (keyCode == Keyboard.KEY_RETURN && !code.connecting()) {
                 join(typedCode);
                 return;
             }

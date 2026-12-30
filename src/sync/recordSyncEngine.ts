@@ -423,7 +423,8 @@ export class RecordSyncEngine {
       if (this.disposed) return;
       const refused = error instanceof RecordRequestError;
       this.status = refused ? 'error' : 'offline';
-      this.message = refused ? error.message : null;
+      // Tree sync uses the same sign-in or code and already says when it was refused.
+      this.message = refused && error.status !== 401 ? error.message : null;
       console.warn('Recipe choice and settings sync did not complete.', error);
       if (Object.keys(this.stored.pending).length > 0 && !(refused && error.status === 401)) {
         const delay = RETRY_DELAYS_MS[Math.min(this.retryIndex, RETRY_DELAYS_MS.length - 1)];

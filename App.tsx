@@ -2,7 +2,7 @@
 
 import {InterfaceScaleContext, NativeUiScale} from './src/ui/nativeUiScale';
 import {StatusBar} from 'expo-status-bar';
-import React, {Suspense, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, Suspense, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -69,10 +69,12 @@ import {
 import {pickPortableTreeFile} from './src/graph/portableTreeTransfer';
 import {UserProvider, useUser} from './src/account/UserContext';
 import {forgetLinkCode, takeLinkCode} from './src/sync/linkCodeArrival';
+import {sharedTreeCodeIn, takeSharedTreeCode} from './src/graph/sharedTreeLink';
+import {fetchSharedTree} from './src/graph/sharedTreeRequests';
 import {TreeSyncProvider, useTreeSync} from './src/sync/TreeSyncContext';
 import {newTreeId} from './src/sync/uuid';
 import {ThemePreferenceProvider, useThemePreference} from './src/ui/themePreference';
-import {hasSeenOnboarding, markOnboardingSeen} from './src/ui/onboarding';
+import {hasSeenOnboarding, markOnboardingSeen, openedFromLink} from './src/ui/onboarding';
 
 import {AppIcon} from './src/components/AppIcon';
 import {starterItem} from './src/ui/starterItem';
@@ -517,6 +519,7 @@ function Shell({
   const recipeStages = useRecipeStages();
   const account = useUser();
   const treeSync = useTreeSync();
+  const catalog = useDatasetCatalog();
   const {setPack: setSyncPack} = treeSync;
   useEffect(() => setSyncPack(data.descriptor), [data.descriptor, setSyncPack]);
   const ui = useUi();
@@ -571,7 +574,7 @@ function Shell({
   // no window/localStorage to check against and would otherwise always render this as closed.
   const [showWelcome, setShowWelcome] = useState(false);
   useEffect(() => {
-    if (!hasSeenOnboarding()) setShowWelcome(true);
+    if (!hasSeenOnboarding() && !openedFromLink()) setShowWelcome(true);
   }, []);
   const [hasVisitedMobs, setHasVisitedMobs] = useState(tab === 'mobs');
   const [hasVisitedSettings, setHasVisitedSettings] = useState(tab === 'settings');
@@ -838,8 +841,26 @@ function Shell({
   const openCraftingTreeImport = () => {
     setShowRecipeImport(true);
   };
+  /** Hands a linked tree to the screen of its own pack, which opens it once it has loaded. */
+  const openTreeLink = async (code: string) => {
+    const tree = await fetchSharedTree(code);
+    const belongs = (pack: typeof data.descriptor) => portableTreeBelongsToPack(tree.pack, pack);
+    const datasets = catalog.state.status === 'loading' ? [] : catalog.state.datasets;
+    const elsewhere = belongs(data.descriptor) ? null : datasets.find(belongs);
+    if (elsewhere === undefined) {
+      const pack = tree.pack.name ?? `Minecraft ${tree.pack.minecraftVersion}`;
+      throw new Error(`This tree is for ${pack}, which is not available here.`);
+    }
+    treeSync.setSharedTree(tree);
+    setShowRecipeImport(false);
+    if (elsewhere) catalog.select(elsewhere.slug);
+  };
   const importTree = async (raw: string) => {
-    const share = parsePortableTree(raw);
+    const code = sharedTreeCodeIn(raw);
+    if (code) await openTreeLink(code);
+    else showImportedTree(parsePortableTree(raw));
+  };
+  const showImportedTree = (share: PortableRecipeTree) => {
     assertPortableTreePackMatches(share, data.descriptor);
     if (!data.itemsByKey.has(share.rootKey)) {
       throw new Error('The shared starting item is not available in the selected modpack.');
@@ -850,6 +871,30 @@ function Shell({
     setShowRecipeImport(false);
     setTab('graph');
   };
+  const treeLinkRef = useRef({open: openTreeLink, show: showImportedTree});
+  treeLinkRef.current = {open: openTreeLink, show: showImportedTree};
+  const reportTreeLink = useCallback((error: unknown) => {
+    console.error('A shared tree could not be opened.', error);
+    setTreeNotice(error instanceof Error ? error.message : 'The shared tree could not be opened.');
+    setTab('graph');
+  }, [setTab]);
+  const catalogReady = catalog.state.status === 'ready';
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !catalogReady) return;
+    const code = takeSharedTreeCode();
+    if (code) void treeLinkRef.current.open(code).catch(reportTreeLink);
+  }, [catalogReady, reportTreeLink]);
+  useEffect(() => {
+    const share = treeSync.sharedTree;
+    if (!share || treeToShow || data.items.length === 0 || !initializedTree.current) return;
+    if (!portableTreeBelongsToPack(share.pack, data.descriptor)) return;
+    treeSync.setSharedTree(null);
+    try {
+      treeLinkRef.current.show(rebaseSyncedPortableTree(share, data.descriptor));
+    } catch (error) {
+      reportTreeLink(error);
+    }
+  }, [data.descriptor, data.items, reportTreeLink, treeSync.setSharedTree, treeSync.sharedTree, treeToShow]);
   // Loads one account tree into a tab the way a shared file is opened.
   // `focus` is false when another device changed the tree while this one is being worked on.
   const openSyncedTree = async (treeId: string, focus: boolean): Promise<void> => {
@@ -1472,7 +1517,6 @@ function Shell({
         mode="import"
         interfaceZoom={interfaceZoom}
         onClose={() => setShowRecipeImport(false)}
-        onShare={async () => { throw new Error('No tree is selected for sharing.'); }}
         onImport={importTree}
         onChooseFile={pickPortableTreeFile}
       />
@@ -1511,7 +1555,7 @@ function Shell({
           <LazySyncWorldModal
             interfaceZoom={interfaceZoom}
             onClose={() => {
-              if (Platform.OS === 'web') forgetLinkCode();
+              forgetLinkCode();
               setShowSyncWorld(false);
             }}
           />

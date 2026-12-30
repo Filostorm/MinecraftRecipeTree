@@ -1,5 +1,7 @@
 package com.recipetree.jeiexport;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -45,7 +47,7 @@ public final class ExportCommands {
                 .then(Commands.literal("status").executes(ctx -> {
                     ExportJob job = ExportJob.current();
                     if (job == null) {
-                        ctx.getSource().sendSuccess(() -> prefixed("Nothing is being exported right now.", ChatFormatting.GRAY), false);
+                        ctx.getSource().sendSuccess(() -> prefixed(text("export.nothing"), ChatFormatting.GRAY), false);
                     } else {
                         ctx.getSource().sendSuccess(() -> prefixed(job.statusLine(), ChatFormatting.AQUA), false);
                     }
@@ -53,10 +55,10 @@ public final class ExportCommands {
                 }))
                 .then(Commands.literal("cancel").executes(ctx -> {
                     if (ExportJob.cancel()) {
-                        ctx.getSource().sendSuccess(() -> prefixed("Stopping the export safely…", ChatFormatting.YELLOW), false);
+                        ctx.getSource().sendSuccess(() -> prefixed(text("export.stopping"), ChatFormatting.YELLOW), false);
                         return 1;
                     }
-                    ctx.getSource().sendFailure(prefixed("Nothing is being exported right now.", ChatFormatting.RED));
+                    ctx.getSource().sendFailure(prefixed(text("export.nothing"), ChatFormatting.RED));
                     return 0;
                 })));
     }
@@ -72,8 +74,8 @@ public final class ExportCommands {
     private static int setSpeed(CommandSourceStack source, int speed) {
         ExportJob.setSpeed(speed);
         String timing = ExportJob.current() == null
-                ? "The next export will use it."
-                : "The running export will use it beginning next tick.";
+                ? text("export.speed_next")
+                : text("export.speed_now");
         source.sendSuccess(() -> prefixed(
                 speedDescription(speed) + " " + timing,
                 ChatFormatting.GREEN), false);
@@ -81,8 +83,7 @@ public final class ExportCommands {
     }
 
     private static String speedDescription(int speed) {
-        return "Speed " + speed + " selected (" + ExportPacing.label(speed) + "). "
-                + "1 keeps the game smoother, 2 is normal, and 3 finishes as quickly as possible.";
+        return text("export.speed", "n", speed, "label", ExportPacing.label(speed));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> startLiteral(String name, EnumSet<ExportJob.Phase> phases) {
@@ -110,7 +111,7 @@ public final class ExportCommands {
             int iconScale,
             boolean forceRebuild) {
         if (ExportJob.current() != null) {
-            source.sendFailure(prefixed("An export is already running. Stop it with /jeiexport cancel first.", ChatFormatting.RED));
+            source.sendFailure(prefixed(text("export.already"), ChatFormatting.RED));
             return 0;
         }
 
@@ -119,7 +120,7 @@ public final class ExportCommands {
                 || phases.contains(ExportJob.Phase.EMC);
         IJeiRuntime runtime = JeiExportPlugin.runtime();
         if (needsJei && runtime == null) {
-            source.sendFailure(prefixed("JEI is not ready yet. Make sure JEI is installed and wait for the world to finish loading.", ChatFormatting.RED));
+            source.sendFailure(prefixed(text("export.jei_not_ready"), ChatFormatting.RED));
             return 0;
         }
 
@@ -127,33 +128,31 @@ public final class ExportCommands {
             ExportJob.start(runtime, phases, iconScale, forceRebuild);
         } catch (Exception e) {
             JeiExportMod.LOGGER.error("Failed to start export", e);
-            source.sendFailure(prefixed("The export could not start. Check the game log for details.", ChatFormatting.RED));
+            source.sendFailure(prefixed(text("export.start_failed"), ChatFormatting.RED));
             return 0;
         }
-        source.sendSuccess(() -> prefixed("Exporting " + friendlyExportName(phases) + " at speed "
-                + ExportJob.speed() + ". "
-                + (forceRebuild
-                ? "Starting fresh instead of using the last export. "
-                : "Keeping anything that is already up to date. ")
-                + "Use /jeiexport speed <1-3> to change the speed.",
+        source.sendSuccess(() -> prefixed(text("export.begin",
+                "what", friendlyExportName(phases),
+                "n", ExportJob.speed(),
+                "start", text(forceRebuild ? "export.begin_fresh" : "export.begin_reuse")),
                 ChatFormatting.GREEN), false);
         return 1;
     }
 
     private static String friendlyExportName(EnumSet<ExportJob.Phase> phases) {
-        if (phases.equals(EnumSet.allOf(ExportJob.Phase.class))) return "everything";
-        if (phases.equals(EnumSet.of(ExportJob.Phase.ITEMS))) return "items";
+        if (phases.equals(EnumSet.allOf(ExportJob.Phase.class))) return text("export.what_all");
+        if (phases.equals(EnumSet.of(ExportJob.Phase.ITEMS))) return text("export.what_items");
         if (phases.equals(EnumSet.of(
                 ExportJob.Phase.ITEMS, ExportJob.Phase.RECIPES, ExportJob.Phase.EMC))) {
-            return "items and recipes";
+            return text("export.what_recipes");
         }
-        if (phases.equals(EnumSet.of(ExportJob.Phase.MOBS))) return "creatures";
-        if (phases.equals(EnumSet.of(ExportJob.Phase.BLOCK_DROPS))) return "block drops";
-        if (phases.equals(EnumSet.of(ExportJob.Phase.ITEMS, ExportJob.Phase.TRADES))) return "trades";
-        return "the selected data";
+        if (phases.equals(EnumSet.of(ExportJob.Phase.MOBS))) return text("export.what_mobs");
+        if (phases.equals(EnumSet.of(ExportJob.Phase.BLOCK_DROPS))) return text("export.what_drops");
+        if (phases.equals(EnumSet.of(ExportJob.Phase.ITEMS, ExportJob.Phase.TRADES))) return text("export.what_trades");
+        return text("export.what_other");
     }
 
     private static Component prefixed(String message, ChatFormatting color) {
-        return Component.literal("[JEI Export] " + message).withStyle(color);
+        return Component.literal(text("export.chat", "message", message)).withStyle(color);
     }
 }

@@ -1,5 +1,8 @@
 package com.recipetree.jeiexport;
 
+import static com.recipetree.text.RecipeTreeText.duration;
+import static com.recipetree.text.RecipeTreeText.text;
+
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -32,6 +35,7 @@ public final class ExportJob {
 
     @Nullable
     private static ExportJob current;
+    private static boolean lastFinished;
 
     private final ExportContext ctx;
     private final Deque<Phase> remaining;
@@ -88,11 +92,17 @@ public final class ExportJob {
         ExportContext ctx = new ExportContext(
                 gameDirectory.resolve("jei-exports"), iconScale, packIdentity, forceRebuild);
         current = new ExportJob(runtime, phases, ctx);
+        lastFinished = false;
     }
 
     @Nullable
     public static ExportJob current() {
         return current;
+    }
+
+    /** True when the last export this session was saved in full. */
+    static boolean lastFinished() {
+        return lastFinished;
     }
 
     public static boolean cancel() {
@@ -120,14 +130,14 @@ public final class ExportJob {
     public String statusLine() {
         PhaseRunner r = this.runner;
         if (r == null) {
-            return "Getting ready… Speed " + speed + " (" + ExportPacing.label(speed) + ")";
+            return text("export.getting_ready", "n", speed, "label", ExportPacing.label(speed));
         }
-        return String.format(Locale.ROOT, "%s: %,d of %,d · Speed %d · %s",
-                friendlyProgressLabel(r.label()),
-                r.done(),
-                r.total(),
-                speed,
-                ctx.incrementalStatus());
+        return text("export.progress",
+                "section", friendlyProgressLabel(r.label()),
+                "done", number(r.done()),
+                "total", number(r.total()),
+                "n", speed,
+                "reuse", ctx.incrementalStatus());
     }
 
     public static int speed() {
@@ -174,7 +184,7 @@ public final class ExportJob {
                     cancellationPrepared = true;
                 }
                 if (ctx.pendingWrites.get() > 0) {
-                    overlay("Stopping safely… finishing " + ctx.pendingWrites.get() + " pictures");
+                    overlay(text("export.stopping_pictures", "n", ctx.pendingWrites.get()));
                     return;
                 }
                 finish(true);
@@ -182,7 +192,7 @@ public final class ExportJob {
             }
             while (System.nanoTime() - start < sliceBudgetNanos) {
                 if (ctx.pendingWrites.get() >= ExportContext.MAX_PENDING_IMAGE_WRITES) {
-                    overlay("Saving pictures… " + ctx.pendingWrites.get() + " left");
+                    overlay(text("export.saving_pictures", "n", ctx.pendingWrites.get()));
                     return;
                 }
                 if (runner == null) {
@@ -190,7 +200,7 @@ public final class ExportJob {
                     if (next == null) {
                         // Let async PNG writes drain before declaring victory.
                         if (ctx.pendingWrites.get() > 0) {
-                            overlay("Finishing pictures… " + ctx.pendingWrites.get() + " left");
+                            overlay(text("export.finishing_pictures", "n", ctx.pendingWrites.get()));
                             return;
                         }
                         finish(false);
@@ -200,15 +210,15 @@ public final class ExportJob {
                 }
                 if (runner.step()) {
                     runner.close();
-                    chat(String.format(Locale.ROOT, "%s finished (%,d checked)",
-                            friendlySectionName(runner.label()), runner.done()), ChatFormatting.GREEN);
+                    chat(text("export.section_done",
+                            "section", friendlySectionName(runner.label()), "n", number(runner.done())), ChatFormatting.GREEN);
                     runner = null;
                 }
             }
             overlay(statusLine());
         } catch (Throwable t) {
             JeiExportMod.LOGGER.error("JEI export failed", t);
-            chat("Something went wrong and the export stopped. Check the game log for details.", ChatFormatting.RED);
+            chat(text("export.failed"), ChatFormatting.RED);
             try {
                 finish(true);
             } catch (Exception e) {
@@ -258,23 +268,20 @@ public final class ExportJob {
             ctx.publishCompletedSnapshot();
         }
         current = null;
+        lastFinished = !aborted;
         long elapsedMillis = System.currentTimeMillis() - startedAtMillis;
         String reuseSummary = ctx.previous == null
-                ? " This was a fresh export."
-                : String.format(Locale.ROOT, " Kept %,d entries from the last export.", ctx.reusedTotal());
+                ? text("export.fresh")
+                : text("export.reused", "n", number(ctx.reusedTotal()));
         String summary = aborted
-                ? String.format(Locale.ROOT,
-                "Export stopped after %s. Your last finished export is still safe. Working folder: ",
-                friendlyDuration(elapsedMillis))
-                : String.format(Locale.ROOT,
-                "Export finished in %s. Saved %,d items and %,d recipes.%s%s Folder: ",
-                friendlyDuration(elapsedMillis),
-                items,
-                recipes,
-                reuseSummary,
-                failures > 0
-                        ? String.format(Locale.ROOT, " %,d notes were added to the error report.", failures)
-                        : "");
+                ? text("export.stopped", "time", duration(elapsedMillis), "folder", "")
+                : text("export.finished",
+                "time", duration(elapsedMillis),
+                "items", number(items),
+                "recipes", number(recipes),
+                "reuse", reuseSummary,
+                "notes", failures > 0 ? text("export.notes", "n", number(failures)) : "",
+                "folder", "");
         JeiExportMod.LOGGER.info(
                 "[jeiexport] Export totals: aborted={} durationMs={} items={} recipes={} categories={} mobs={} failures={} reused={} deduplicatedRecipeImages={}",
                 aborted,
@@ -292,10 +299,8 @@ public final class ExportJob {
                 aborted ? ChatFormatting.YELLOW : ChatFormatting.GREEN);
         if (!aborted && ctx.deltaArchive != null) {
             chatWithOutputPath(
-                    String.format(
-                            Locale.ROOT,
-                            "Smaller update ZIP ready (%,d changed files; the full export remains your fallback): ",
-                            ctx.deltaArchive.changedFiles()),
+                    text("export.update_zip",
+                            "n", number(ctx.deltaArchive.changedFiles()), "folder", ""),
                     ctx.deltaArchive.path(),
                     ChatFormatting.AQUA);
         }
@@ -314,64 +319,55 @@ public final class ExportJob {
 
     private static void overlay(String message) {
         Minecraft.getInstance().gui.setOverlayMessage(
-                Component.literal("[JEI Export] " + message), false);
+                Component.literal(text("export.chat", "message", message)), false);
     }
 
     private static String friendlyProgressLabel(String label) {
         return switch (label) {
-            case "items" -> "Checking items";
-            case "recipes" -> "Checking recipes";
-            case "EMC sources" -> "Checking EMC sources";
-            case "mobs" -> "Checking creatures";
-            case "block drops" -> "Checking block drops";
-            case "trades" -> "Checking trades";
-            default -> "Exporting";
+            case "items" -> text("export.checking_items");
+            case "recipes" -> text("export.checking_recipes");
+            case "EMC sources" -> text("export.checking_emc");
+            case "mobs" -> text("export.checking_mobs");
+            case "block drops" -> text("export.checking_drops");
+            case "trades" -> text("export.checking_trades");
+            default -> text("export.checking_other");
         };
     }
 
     private static String friendlySectionName(String label) {
         return switch (label) {
-            case "items" -> "Items";
-            case "recipes" -> "Recipes";
-            case "EMC sources" -> "EMC sources";
-            case "mobs" -> "Creatures";
-            case "block drops" -> "Block drops";
-            case "trades" -> "Trades";
-            default -> "This section";
+            case "items" -> text("export.section_items");
+            case "recipes" -> text("export.section_recipes");
+            case "EMC sources" -> text("export.section_emc");
+            case "mobs" -> text("export.section_mobs");
+            case "block drops" -> text("export.section_drops");
+            case "trades" -> text("export.section_trades");
+            default -> text("export.section_other");
         };
     }
 
-    static String friendlyDuration(long durationMillis) {
-        long totalSeconds = Math.max(0, Math.round(durationMillis / 1000.0));
-        long minutes = totalSeconds / 60;
-        long seconds = totalSeconds % 60;
-        return minutes == 0
-                ? seconds + " seconds"
-                : String.format(Locale.ROOT, "%d minute%s %d second%s",
-                minutes,
-                minutes == 1 ? "" : "s",
-                seconds,
-                seconds == 1 ? "" : "s");
+    private static String number(long amount) {
+        return String.format(Locale.ROOT, "%,d", amount);
     }
 
     static void chat(String message, ChatFormatting color) {
         var player = Minecraft.getInstance().player;
         if (player != null) {
-            player.displayClientMessage(Component.literal("[JEI Export] " + message).withStyle(color), false);
+            player.displayClientMessage(Component.literal(text("export.chat", "message", message)).withStyle(color), false);
         }
         JeiExportMod.LOGGER.info("[jeiexport] {}", message);
     }
 
     static MutableComponent outputPathComponent(String summary, Path outputPath, ChatFormatting color) {
         String absolutePath = outputPath.toAbsolutePath().normalize().toString();
-        MutableComponent message = Component.literal("[JEI Export] " + summary).withStyle(color);
+        MutableComponent message = Component.literal(text("export.chat", "message", summary)).withStyle(color);
         return message.append(Component.literal(absolutePath).withStyle(style -> style
                 .withColor(ChatFormatting.AQUA)
                 .withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, absolutePath))
                 .withHoverEvent(new HoverEvent(
                         HoverEvent.Action.SHOW_TEXT,
-                        Component.literal("Open export folder")))));
+                        Component.literal(text("export.open_folder"))))));
     }
 
     private static void chatWithOutputPath(String summary, Path outputPath, ChatFormatting color) {

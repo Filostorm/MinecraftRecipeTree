@@ -27,6 +27,14 @@ export const accountSyncSchemaStatements = [
   )`,
   `CREATE INDEX IF NOT EXISTS account_trees_user_revision_idx
    ON account_trees (user_id, revision)`,
+  // The Minecraft world a tree was made in. The first world to upload a tree names it.
+  `CREATE TABLE IF NOT EXISTS account_tree_worlds (
+    user_id TEXT NOT NULL,
+    tree_id TEXT NOT NULL,
+    world_name TEXT NOT NULL,
+    PRIMARY KEY (user_id, tree_id),
+    FOREIGN KEY (user_id, tree_id) REFERENCES account_trees(user_id, tree_id) ON DELETE CASCADE
+  )`,
   `CREATE TABLE IF NOT EXISTS account_records (
     user_id TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -96,6 +104,16 @@ export const accountSyncSchemaStatements = [
   )`,
   `CREATE INDEX IF NOT EXISTS sync_code_attempts_client_idx
    ON sync_code_attempts (client_hash, kind, created_at)`,
+  // Trees anyone can open by their link. The same tree always has the same link.
+  `CREATE TABLE IF NOT EXISTS shared_trees (
+    code TEXT PRIMARY KEY NOT NULL,
+    content_hash TEXT NOT NULL,
+    document TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    opened_at INTEGER NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS shared_trees_content_idx ON shared_trees (content_hash)`,
+  `CREATE INDEX IF NOT EXISTS shared_trees_opened_idx ON shared_trees (opened_at)`,
 ] as const;
 
 const initializedDatabases = new WeakMap<object, Promise<void>>();
@@ -130,6 +148,7 @@ export function accountSyncDeletionStatements(
     db.prepare('DELETE FROM sync_worlds WHERE id = ?').bind(userId),
     db.prepare('DELETE FROM account_device_links WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM account_devices WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM account_tree_worlds WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM account_trees WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM account_records WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM account_sync_state WHERE user_id = ?').bind(userId),

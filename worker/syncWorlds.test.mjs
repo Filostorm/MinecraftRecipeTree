@@ -45,6 +45,15 @@ function site() {
   return {...d1, runtime, call, create, join, push};
 }
 
+test('a code is for the whole pack when the game names no world', async () => {
+  const {call} = site();
+  const made = await call('worlds', {method: 'POST', body: {deviceName: MINECRAFT, ...PACK}});
+  assert.equal(made.status, 200);
+  assert.equal(made.body.world.worldName, null);
+  const wrong = await call('worlds', {method: 'POST', body: {deviceName: MINECRAFT, ...PACK, worldName: 7}});
+  assert.equal(wrong.status, 400);
+});
+
 test('a code from Minecraft syncs a browser and a phone without any account', async () => {
   const {create, join, push, call} = site();
   const made = await create();
@@ -236,4 +245,32 @@ test('deleting an account forgets its codes but leaves the world to its other de
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM users WHERE id = ?').get(TEST_USER_ID).n, 0);
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM account_worlds').get().n, 0);
   assert.equal((await call('trees', {token: game.token})).body.trees.length, 1);
+});
+
+test('a tree keeps the name of the world it was made in', async () => {
+  const {create, join, call} = site();
+  const {token, world} = (await create()).body;
+  const push = (id, baseRevision, worldName, document = tree()) =>
+    call('trees', {method: 'POST', token, body: {changes: [{id, baseRevision, document, worldName}]}});
+  await push(TREE, 0, 'My World');
+  // Opened and changed in another world, and then on the website, it is still that world's tree.
+  await push(TREE, 1, 'Second World', tree('item|minecraft:lever'));
+  const browser = (await join(world.code)).body.token;
+  await call('trees', {method: 'POST', token: browser, body: {source: 'web', changes: [{id: TREE, baseRevision: 2, document: tree()}]}});
+  assert.equal((await push(OTHER_TREE, 0, 'Bad\u202ename')).body.results[0].status, 'saved');
+  const names = body => body.trees.map(entry => entry.worldName);
+  assert.deepEqual(names((await call('trees', {token: browser})).body), [null, 'My World'].reverse());
+  assert.deepEqual(names((await call('trees?documents=0', {token: browser})).body), ['My World', null]);
+  assert.equal((await call(`trees/${TREE}`, {token: browser})).body.tree.worldName, 'My World');
+  // A refused write names nothing.
+  assert.equal((await push(OTHER_TREE, 9, 'Late World', tree('item|c'))).body.results[0].status, 'conflict');
+  assert.equal((await call(`trees/${OTHER_TREE}`, {token: browser})).body.tree.worldName, null);
+});
+
+test('world names travel with the trees an account brings to a code', async () => {
+  const {create, join, call} = site();
+  await call('trees', {method: 'POST', session: true, body: {source: 'web', changes: [{id: TREE, baseRevision: 0, document: tree(), worldName: 'My World'}]}});
+  const {token, world} = (await create()).body;
+  await join(world.code, {session: true});
+  assert.equal((await call('trees', {token})).body.trees[0].worldName, 'My World');
 });

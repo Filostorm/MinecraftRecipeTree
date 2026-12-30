@@ -270,12 +270,6 @@ final class RecipeTreeModel {
         return depth;
     }
 
-    int maximumDepth() {
-        int maximum = 0;
-        for (Node root : roots) maximum = Math.max(maximum, subtreeDepth(root));
-        return maximum;
-    }
-
     RecipeTreeProgress.RecipeHistoryEntry historyEntry(boolean compact, boolean snapshot) {
         Node primary = getPrimaryRoot();
         List<RecipeTreeProgress.RecipeHistoryRoot> savedRoots =
@@ -289,14 +283,14 @@ final class RecipeTreeModel {
                     root.ingredient.getDisplayName(),
                     root.recipe == null ? null : root.recipe.getKey(),
                     wholeAmount(root.demand)));
-            appendSelections(root, rootIndex, Collections.<Integer>emptyList(), selections);
+            appendSelections(root, rootIndex, Collections.<Integer>emptyList(), false, selections);
         }
         return new RecipeTreeProgress.RecipeHistoryEntry(
                 primary == null ? null : primary.ingredient.getKey(),
                 primary == null || primary.recipe == null ? null : primary.recipe.getKey(),
                 primary == null ? 1L : wholeAmount(primary.demand),
                 compact,
-                maximumDepth(),
+                nodeCount(),
                 savedRoots,
                 selections,
                 snapshot);
@@ -315,17 +309,39 @@ final class RecipeTreeModel {
                     primary.ingredient.getDisplayName(),
                     primary.recipe == null ? null : primary.recipe.getKey(),
                     wholeAmount(primary.demand)));
-            appendSelections(primary, 0, Collections.<Integer>emptyList(), selections);
+            appendSelections(primary, 0, Collections.<Integer>emptyList(), false, selections);
         }
         return new RecipeTreeProgress.RecipeHistoryEntry(
                 primary == null ? null : primary.ingredient.getKey(),
                 primary == null || primary.recipe == null ? null : primary.recipe.getKey(),
                 primary == null ? 1L : wholeAmount(primary.demand),
                 compact,
-                primary == null ? 0 : subtreeDepth(primary),
+                primary == null ? 0 : subtreeSize(primary),
                 savedRoots,
                 selections,
                 snapshot);
+    }
+
+    /** Every node of the tree for the player to read: chosen or not, with recipe types by their title. */
+    List<RecipeTreeProgress.RecipeHistorySelection> everyNode() {
+        List<RecipeTreeProgress.RecipeHistorySelection> nodes =
+                new ArrayList<RecipeTreeProgress.RecipeHistorySelection>();
+        for (int rootIndex = 0; rootIndex < roots.size(); rootIndex++) {
+            appendSelections(roots.get(rootIndex), rootIndex, Collections.<Integer>emptyList(), true, nodes);
+        }
+        return nodes;
+    }
+
+    /** How many nodes a saved tree has, or 0 when this pack can no longer build it. */
+    static int countNodes(RecipeTreeViewerBridge bridge, RecipeTreeProgress.RecipeHistoryEntry entry) {
+        try {
+            // Counting must not touch the player's favorites and reusable inputs.
+            RecipeTreeModel tree = restore(bridge, new RecipeTreeProgress(null, null, false), entry, false);
+            return tree == null ? 0 : tree.nodeCount();
+        } catch (RuntimeException error) {
+            JeiExportMod.LOGGER.warn("[jeiexport] Could not count the nodes of a saved recipe tree", error);
+            return 0;
+        }
     }
 
     static RecipeTreeModel restore(
@@ -412,10 +428,10 @@ final class RecipeTreeModel {
                     model.recipeByKey(node.ingredient, selection.getRecipeIdentity());
             if (recipe != null) {
                 boolean applied = model.setRecipeForRestore(node, recipe);
-                if (strict && !applied) throw new IllegalStateException("Cannot restore recipe: " + selection.getIngredientName());
+                if (strict && !applied) throw new IllegalStateException("Cannot restore recipe: " + node.ingredient.getDisplayName());
                 if (!strict && selection.isReusableInput()) model.setReusableInput(node, true);
             } else if (strict) {
-                throw new IllegalStateException("Recipe unavailable: " + selection.getIngredientName());
+                throw new IllegalStateException("Recipe unavailable: " + node.ingredient.getDisplayName());
             }
         }
         return model;
@@ -820,9 +836,10 @@ final class RecipeTreeModel {
             Node node,
             int rootIndex,
             List<Integer> path,
+            boolean everyNode,
             List<RecipeTreeProgress.RecipeHistorySelection> destination) {
         // The recipe above brings back an ingredient nothing was chosen for.
-        if (node.parent == null || node.recipe != null || node.manualReusableInput
+        if (everyNode || node.parent == null || node.recipe != null || node.manualReusableInput
                 || node.alternativeIndex != 0) {
             destination.add(new RecipeTreeProgress.RecipeHistorySelection(
                     rootIndex,
@@ -830,13 +847,14 @@ final class RecipeTreeModel {
                     node.ingredient.getKey(),
                     node.ingredient.getDisplayName(),
                     node.recipe == null ? null : node.recipe.getKey(),
-                    node.recipe == null ? null : node.recipe.getCategoryUid(),
+                    node.recipe == null ? null
+                            : everyNode ? node.recipe.getCategoryTitle() : node.recipe.getCategoryUid(),
                     node.manualReusableInput));
         }
         for (int index = 0; index < node.children.size(); index++) {
             List<Integer> childPath = new ArrayList<Integer>(path);
             childPath.add(index);
-            appendSelections(node.children.get(index), rootIndex, childPath, destination);
+            appendSelections(node.children.get(index), rootIndex, childPath, everyNode, destination);
         }
     }
 
@@ -852,7 +870,7 @@ final class RecipeTreeModel {
         return nodes;
     }
 
-    private int nodeCount() {
+    int nodeCount() {
         int count = 0;
         for (Node root : roots) count += subtreeSize(root);
         return count;
@@ -877,12 +895,6 @@ final class RecipeTreeModel {
             cursor = cursor.parent;
         }
         return false;
-    }
-
-    private static int subtreeDepth(Node node) {
-        int maximum = 1;
-        for (Node child : node.children) maximum = Math.max(maximum, 1 + subtreeDepth(child));
-        return maximum;
     }
 
     private static Map<String, BigDecimal> singletonAmountMap(

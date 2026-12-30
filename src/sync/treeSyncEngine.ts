@@ -30,6 +30,8 @@ export interface SyncedTreeSummary {
   minecraftVersion: string;
   packName: string | null;
   rootKey: string;
+  /** The Minecraft world the tree was made in, when known. */
+  worldName?: string | null;
   /** The world the tree syncs with; absent for an account's own trees. Set by the hub. */
   worldId?: string;
   /** Changed in a world that is not in use here, so it must not open by itself. */
@@ -214,6 +216,7 @@ function requireSummary(value: unknown): (SyncedTreeSummary & {deleted: boolean}
     minecraftVersion: value.minecraftVersion,
     packName: value.packName,
     rootKey: value.rootKey,
+    worldName: typeof value.worldName === 'string' ? value.worldName : null,
   };
 }
 
@@ -753,7 +756,11 @@ export class TreeSyncEngine {
         this.now(),
         sent.document,
       );
-      if (summary) this.stored.summaries[id] = summary;
+      if (summary) {
+        // The tree still belongs to the world it was made in.
+        summary.worldName = this.stored.summaries[id]?.worldName ?? null;
+        this.stored.summaries[id] = summary;
+      }
       // An edit made while the request was in flight stays queued on top of the new revision.
       if (unchangedSinceSend) delete this.stored.pending[id];
       return;

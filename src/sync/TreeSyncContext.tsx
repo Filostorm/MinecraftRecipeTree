@@ -19,6 +19,7 @@ import {
   type TreeSyncSource,
   type TreeSyncState,
 } from './treeSyncEngine';
+import type {PortableRecipeTree} from '../graph/portableTree';
 import {SIGNED_OUT_STATE, TreeSyncHub} from './treeSyncHub';
 import {newTreeId} from './uuid';
 import {worldFetch} from './worldFetch';
@@ -33,7 +34,7 @@ const FOREGROUND_SYNC_MIN_INTERVAL_MS = 5000;
 
 const WORLD_WORDS = {
   refused: 'A sync code no longer works on this device. Enter it again.',
-  full: 'This world holds as many trees as it can. Delete a synced tree to save new ones.',
+  full: 'This code holds as many trees as it can. Delete a synced tree to save new ones.',
 };
 
 export interface LinkedSyncDevice {
@@ -93,6 +94,9 @@ interface TreeSyncContextValue {
   /** A code waiting to be entered, e.g. from the mod's `/link?code=` address. */
   linkCodeDraft: string;
   setLinkCodeDraft(code: string): void;
+  /** A tree opened by its link, kept while its pack loads; that pack's screen opens it. */
+  sharedTree: PortableRecipeTree | null;
+  setSharedTree(tree: PortableRecipeTree | null): void;
   listDevices(): Promise<LinkedSyncDevice[]>;
   removeDevice(deviceId: string): Promise<void>;
   /** Recipe choices for the open pack: its world's, or the account's; null without either. */
@@ -189,6 +193,7 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
   const lastRemoteChange = useRef(0);
   const [openRequest, setOpenRequest] = useState<{treeId: string; nonce: number} | null>(null);
   const [linkCodeDraft, setLinkCodeDraft] = useState('');
+  const [sharedTree, setSharedTree] = useState<PortableRecipeTree | null>(null);
   const [choicesVersion, setChoicesVersion] = useState(0);
   const [recordsMessage, setRecordsMessage] = useState<string | null>(null);
   const recordEngine = useCallback(
@@ -509,6 +514,8 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
       clearOpenRequest: () => setOpenRequest(null),
       linkCodeDraft,
       setLinkCodeDraft,
+      sharedTree,
+      setSharedTree,
       listDevices: listLinkedDevices,
       async removeDevice(deviceId) {
         await accountJson(`/api/sync/devices/${encodeURIComponent(deviceId)}`, {method: 'DELETE'});
@@ -527,6 +534,7 @@ export function TreeSyncProvider({children}: {children: React.ReactNode}) {
       linkCodeDraft,
       noteLocalTree,
       openRequest,
+      sharedTree,
       reconcileWorlds,
       recordEngine,
       recordsMessage,

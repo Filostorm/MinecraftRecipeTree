@@ -94,7 +94,7 @@ public class RecipeTreeSyncDocumentsTest {
         assertEquals("item|minecraft:piston", received.getItemIdentity());
         assertEquals("crafting|piston", received.getRecipeIdentity());
         assertEquals(4, received.getAmount());
-        assertEquals(2, received.getTreeDepth());
+        assertEquals("counted once it is shown in History", 0, received.getNodeCount());
         assertEquals("item|minecraft:piston", received.getRoots().get(0).getIngredientIdentity());
         // Two recipe choices plus the reusable input that has no recipe of its own.
         assertEquals(3, received.getSelections().size());
@@ -203,7 +203,12 @@ public class RecipeTreeSyncDocumentsTest {
 
     @Test
     public void treesAsDeepAsTheWebsiteKeepsThemOpenInTheGame() {
-        assertEquals(65, RecipeTreeSyncDocuments.fromPortable("t", withBranchAtDepth(64)).getTreeDepth());
+        int deepest = 0;
+        for (RecipeTreeProgress.RecipeHistorySelection selection
+                : RecipeTreeSyncDocuments.fromPortable("t", withBranchAtDepth(64)).getSelections()) {
+            deepest = Math.max(deepest, selection.getPath().size());
+        }
+        assertEquals(64, deepest);
     }
 
     private static JsonObject withBranchAtDepth(int depth) {

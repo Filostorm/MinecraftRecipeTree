@@ -1,5 +1,5 @@
 import {sql} from 'drizzle-orm';
-import {index, integer, primaryKey, sqliteTable, text, uniqueIndex} from 'drizzle-orm/sqlite-core';
+import {foreignKey, index, integer, primaryKey, sqliteTable, text, uniqueIndex} from 'drizzle-orm/sqlite-core';
 
 export const itemViewTotals = sqliteTable('item_view_totals', {
   packSlug: text('pack_slug').notNull(),
@@ -242,6 +242,39 @@ export const accountTrees = sqliteTable(
   ],
 );
 
+/** The Minecraft world a tree was made in. The first world to upload a tree names it. */
+export const accountTreeWorlds = sqliteTable(
+  'account_tree_worlds',
+  {
+    userId: text('user_id').notNull(),
+    treeId: text('tree_id').notNull(),
+    worldName: text('world_name').notNull(),
+  },
+  table => [
+    primaryKey({columns: [table.userId, table.treeId]}),
+    foreignKey({
+      columns: [table.userId, table.treeId],
+      foreignColumns: [accountTrees.userId, accountTrees.treeId],
+    }).onDelete('cascade'),
+  ],
+);
+
+/** Trees anyone can open by their link. The same tree always has the same link. */
+export const sharedTrees = sqliteTable(
+  'shared_trees',
+  {
+    code: text('code').primaryKey(),
+    contentHash: text('content_hash').notNull(),
+    document: text('document').notNull(),
+    createdAt: integer('created_at').notNull(),
+    openedAt: integer('opened_at').notNull(),
+  },
+  table => [
+    uniqueIndex('shared_trees_content_idx').on(table.contentHash),
+    index('shared_trees_opened_idx').on(table.openedAt),
+  ],
+);
+
 /**
  * Per-key account records: recipe choices (`kind = 'choice'`, keyed by Minecraft version, pack name
  * and item) and viewer settings (`kind = 'setting'`). The last write wins; `value` is null once
@@ -311,7 +344,7 @@ export const syncWorlds = sqliteTable(
     code: text('code').notNull(),
     minecraftVersion: text('minecraft_version').notNull(),
     packName: text('pack_name').notNull(),
-    /** Null when the code covers every world of the pack. */
+    /** Set only on codes made for a single world, which Minecraft no longer offers. */
     worldName: text('world_name'),
     createdAt: integer('created_at').notNull(),
   },

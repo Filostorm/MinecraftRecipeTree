@@ -18,5 +18,6 @@ export function takeLinkCode(): string | null {
 }
 
 export function forgetLinkCode(): void {
-  window.sessionStorage.removeItem(LINK_CODE_KEY);
+  // The apps have no tab to remember a code.
+  if (typeof window !== 'undefined' && window.sessionStorage) window.sessionStorage.removeItem(LINK_CODE_KEY);
 }

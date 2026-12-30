@@ -185,39 +185,6 @@
   color: #aab4c3;
 }
 
-.guideSteps code {
-  color: #d5e5da;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.command {
-  display: inline-block;
-  padding: 9px 12px;
-  border: 1px solid #406d4e;
-  border-radius: 8px;
-  background: #0e1116;
-  color: #d5e5da;
-  font-size: 14px;
-  font-weight: 750;
-}
-
-.commands {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.commands > span {
-  display: grid;
-  gap: 5px;
-}
-
-.commands strong {
-  color: #8b97a8;
-  font-size: 11px;
-}
-
 .uploadStep {
   border-color: #406d4e !important;
 }

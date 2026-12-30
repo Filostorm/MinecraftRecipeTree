@@ -1,5 +1,7 @@
 package com.recipetree.jeiexport;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -24,7 +26,7 @@ final class RecipeTreeBook {
     private static final ModConfigSpec.BooleanValue SPAWN_BOOK;
     static {
         var builder = new ModConfigSpec.Builder();
-        SPAWN_BOOK = builder.comment("Give the first player a Recipe Tree guide in newly created singleplayer worlds.")
+        SPAWN_BOOK = builder.comment(text("book.config"))
                 .define("recipe_tree.spawnBookInNewWorlds", true);
         CONFIG_SPEC = builder.build();
     }
@@ -91,10 +93,10 @@ final class RecipeTreeBook {
         book.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.of(marker));
         book.set(net.minecraft.core.component.DataComponents.WRITTEN_BOOK_CONTENT,
                 new net.minecraft.world.item.component.WrittenBookContent(
-                        net.minecraft.server.network.Filterable.passThrough("Recipe Tree Book"), "Filostorm", 0,
+                        net.minecraft.server.network.Filterable.passThrough(text("book.title")), "Filostorm", 0,
                         java.util.List.of(
-                                net.minecraft.server.network.Filterable.passThrough(Component.literal("Recipe Tree\n\nRight-click to reopen this world's latest tree.\n\nHover an item in JEI or your inventory and press G to start a tree.")),
-                                net.minecraft.server.network.Filterable.passThrough(Component.literal("Planner controls\n\nDrag: pan\nWheel: zoom or change amount/alternative\nR: reusable input\n\nImport / Export: history, snapshots, JSON files and pack exports."))), true));
+                                net.minecraft.server.network.Filterable.passThrough(Component.literal(text("book.page_1"))),
+                                net.minecraft.server.network.Filterable.passThrough(Component.literal(text("book.page_2")))), true));
         return book;
     }
 

@@ -19,6 +19,8 @@ import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.gameevent.PlayerEvent;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 /** Creates, grants, and opens the vanilla-backed Recipe Tree guide book. */
 final class RecipeTreeBook {
     static final RecipeTreeBook INSTANCE = new RecipeTreeBook();
@@ -128,20 +130,14 @@ final class RecipeTreeBook {
         ItemStack book = new ItemStack(Items.WRITTEN_BOOK);
         NBTTagCompound tag = new NBTTagCompound();
         tag.setBoolean(MARKER_KEY, true);
-        tag.setString("title", "Recipe Tree Book");
+        tag.setString("title", text("book.title"));
         tag.setString("author", "Filostorm");
         tag.setInteger("generation", 0);
         tag.setBoolean("resolved", true);
 
         NBTTagList pages = new NBTTagList();
-        pages.appendTag(page(
-                "Recipe Tree\n\nRight-click this book to reopen your latest recipe tree.\n\n"
-                        + "If you have not made a tree yet, hover an item in JEI/HEI or your "
-                        + "inventory and use the Open Recipe Tree keybind (G by default)."));
-        pages.appendTag(page(
-                "Planner controls\n\nPan: drag\nZoom: mouse wheel\n\n"
-                        + "Hover nodes to inspect recipes. Use the on-screen mouse hints to "
-                        + "choose recipes, outputs, and item alternatives."));
+        pages.appendTag(page(text("book.page_1")));
+        pages.appendTag(page(text("book.page_2")));
         tag.setTag("pages", pages);
         book.setTagCompound(tag);
         return book;

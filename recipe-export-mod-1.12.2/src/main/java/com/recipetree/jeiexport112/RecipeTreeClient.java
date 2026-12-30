@@ -25,6 +25,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 /**
  * Client-side entry point for the live 1.12.2 Recipe Tree viewer.
  *
@@ -205,7 +207,7 @@ public final class RecipeTreeClient {
 
         if (target == null) {
             minecraft.player.sendStatusMessage(new TextComponentString(
-                    "Hover a JEI/HEI or inventory ingredient, or hold an item, then press G."), true);
+                    text("game.hover_item")), true);
             return false;
         }
 
@@ -218,7 +220,7 @@ public final class RecipeTreeClient {
                     target.getClass().getName(),
                     error);
             minecraft.player.sendStatusMessage(new TextComponentString(
-                    "Recipe Tree could not identify that JEI/HEI ingredient; see the log."), true);
+                    text("game.unknown_ingredient")), true);
             return false;
         }
         if (ingredient == null) {
@@ -226,7 +228,7 @@ public final class RecipeTreeClient {
                     "[jeiexport] JEI/HEI returned an unsupported hovered ingredient of type {}",
                     target.getClass().getName());
             minecraft.player.sendStatusMessage(new TextComponentString(
-                    "Recipe Tree does not support that JEI/HEI ingredient type."), true);
+                    text("game.unsupported_ingredient")), true);
             return false;
         }
 
@@ -253,13 +255,13 @@ public final class RecipeTreeClient {
             JeiExportMod.LOGGER.warn(
                     "[jeiexport] G was pressed before the JEI/HEI runtime became available");
             minecraft.player.sendStatusMessage(new TextComponentString(
-                    "Recipe Tree is waiting for JEI/HEI to finish loading."), true);
+                    text("game.waiting_for_jei")), true);
         } else {
             JeiExportMod.LOGGER.warn(
                     "[jeiexport] G was pressed after JEI/HEI loaded, but the live viewer bridge "
                             + "is not ready");
             minecraft.player.sendStatusMessage(new TextComponentString(
-                    "Recipe Tree viewer initialization failed; see the log."), true);
+                    text("game.viewer_failed")), true);
         }
         return null;
     }

@@ -476,7 +476,7 @@ public final class RecipeTreeProgress {
                 entry.recipeIdentity,
                 entry.amount,
                 entry.compactMode,
-                entry.treeDepth,
+                entry.nodeCount,
                 entry.roots,
                 entry.selections,
                 entry.snapshot,
@@ -667,7 +667,8 @@ public final class RecipeTreeProgress {
         private final String recipeIdentity;
         private final long amount;
         private final boolean compactMode;
-        private final int treeDepth;
+        /** How many nodes the tree has; 0 until it is counted. Follows from the rest, so it is no part of equals. */
+        private final int nodeCount;
         private final List<RecipeHistoryRoot> roots;
         private final List<RecipeHistorySelection> selections;
         private final boolean snapshot;
@@ -679,11 +680,11 @@ public final class RecipeTreeProgress {
                 String recipeIdentity,
                 long amount,
                 boolean compactMode,
-                int treeDepth,
+                int nodeCount,
                 List<RecipeHistoryRoot> roots,
                 List<RecipeHistorySelection> selections,
                 boolean snapshot) {
-            this(itemIdentity, recipeIdentity, amount, compactMode, treeDepth, roots, selections,
+            this(itemIdentity, recipeIdentity, amount, compactMode, nodeCount, roots, selections,
                     snapshot, null);
         }
 
@@ -692,7 +693,7 @@ public final class RecipeTreeProgress {
                 String recipeIdentity,
                 long amount,
                 boolean compactMode,
-                int treeDepth,
+                int nodeCount,
                 List<RecipeHistoryRoot> roots,
                 List<RecipeHistorySelection> selections,
                 boolean snapshot,
@@ -702,7 +703,7 @@ public final class RecipeTreeProgress {
             this.recipeIdentity = recipeIdentity;
             this.amount = amount;
             this.compactMode = compactMode;
-            this.treeDepth = treeDepth;
+            this.nodeCount = nodeCount;
             this.roots = roots == null
                     ? Collections.<RecipeHistoryRoot>emptyList()
                     : Collections.unmodifiableList(new ArrayList<RecipeHistoryRoot>(roots));
@@ -729,8 +730,8 @@ public final class RecipeTreeProgress {
             return compactMode;
         }
 
-        public int getTreeDepth() {
-            return treeDepth;
+        public int getNodeCount() {
+            return nodeCount;
         }
 
         public List<RecipeHistoryRoot> getRoots() {
@@ -751,12 +752,17 @@ public final class RecipeTreeProgress {
 
         public RecipeHistoryEntry withSyncId(String id) {
             return Objects.equals(syncId, id) ? this : new RecipeHistoryEntry(itemIdentity,
-                    recipeIdentity, amount, compactMode, treeDepth, roots, selections, snapshot, id);
+                    recipeIdentity, amount, compactMode, nodeCount, roots, selections, snapshot, id);
+        }
+
+        public RecipeHistoryEntry withNodeCount(int nodes) {
+            return nodeCount == nodes ? this : new RecipeHistoryEntry(itemIdentity,
+                    recipeIdentity, amount, compactMode, nodes, roots, selections, snapshot, syncId);
         }
 
         public RecipeHistoryEntry withSnapshot(boolean saved) {
             return snapshot == saved ? this : new RecipeHistoryEntry(itemIdentity,
-                    recipeIdentity, amount, compactMode, treeDepth, roots, selections, saved, syncId);
+                    recipeIdentity, amount, compactMode, nodeCount, roots, selections, saved, syncId);
         }
 
         /** True when both entries describe the same tree content, whichever account tree they belong to. */
@@ -771,7 +777,6 @@ public final class RecipeTreeProgress {
             RecipeHistoryEntry that = (RecipeHistoryEntry) other;
             return amount == that.amount
                     && compactMode == that.compactMode
-                    && treeDepth == that.treeDepth
                     && snapshot == that.snapshot
                     && Objects.equals(itemIdentity, that.itemIdentity)
                     && Objects.equals(recipeIdentity, that.recipeIdentity)
@@ -787,7 +792,6 @@ public final class RecipeTreeProgress {
                     recipeIdentity,
                     amount,
                     compactMode,
-                    treeDepth,
                     roots,
                     selections,
                     snapshot,

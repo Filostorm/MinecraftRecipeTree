@@ -1,10 +1,10 @@
 import {packNameKey, samePackName} from '../src/data/packName.ts';
 import {type D1Database, methodNotAllowed, noStoreJson} from './datasetRuntime.ts';
+import {LIMIT_WINDOW_MS, overLimit, recordAttempt, requireClientHash} from './requestLimits.ts';
 import {
   MAX_SMALL_BODY_BYTES,
   RequestRefused,
   boundedText,
-  clientAddress,
   displayCode,
   hashText,
   isRecord,
@@ -34,7 +34,6 @@ const MAX_WORLDS_PER_ACCOUNT = 60;
 const MAX_WORLD_TREES = 200;
 /** The one-time codes of mods released before worlds existed. */
 const LINK_CODE_LENGTH = 8;
-const LIMIT_WINDOW_MS = 15 * 60 * 1000;
 // A right code is never counted, so sharing one connection does not lock anyone out.
 const MAX_WRONG_CODES = 10;
 const MAX_NEW_WORLDS = 20;
@@ -79,48 +78,6 @@ export async function worldStorageLeft(db: D1Database, ownerId: string): Promise
     .bind(ownerId)
     .first<{bytes: number | null}>();
   return row ? MAX_WORLD_BYTES - (row.bytes ?? 0) : Infinity;
-}
-
-async function overLimit(
-  db: D1Database,
-  clientHash: string,
-  kind: 'new' | 'wrong',
-  maximum: number,
-  now: number,
-): Promise<boolean> {
-  const recent = await db
-    .prepare(
-      `SELECT COUNT(*) AS count FROM sync_code_attempts
-       WHERE client_hash = ? AND kind = ? AND created_at >= ?`,
-    )
-    .bind(clientHash, kind, now - LIMIT_WINDOW_MS)
-    .first<{count: number}>();
-  return (recent?.count ?? 0) >= maximum;
-}
-
-async function recordAttempt(
-  db: D1Database,
-  clientHash: string,
-  kind: 'new' | 'wrong',
-  now: number,
-): Promise<void> {
-  const results = await db.batch([
-    db.prepare('DELETE FROM sync_code_attempts WHERE created_at < ?').bind(now - LIMIT_WINDOW_MS),
-    db
-      .prepare('INSERT INTO sync_code_attempts (id, client_hash, kind, created_at) VALUES (?, ?, ?, ?)')
-      .bind(crypto.randomUUID(), clientHash, kind, now),
-  ]);
-  // An attempt that cannot be counted cannot be limited.
-  if (results.some(result => !result.success)) throw new Error('A sync code attempt could not be counted.');
-}
-
-async function requireClientHash(request: Request, url: URL): Promise<string> {
-  const address = clientAddress(request, url);
-  if (!address) {
-    console.error('Sync codes cannot be rate limited because the client address is unavailable.');
-    throw new RequestRefused('Syncing with a code is unavailable.', 503);
-  }
-  return hashText(`sync-world\n${address}`);
 }
 
 async function insertWorld(
@@ -211,7 +168,7 @@ async function createWorld(request: Request, db: D1Database, url: URL): Promise<
     typeof body.minecraftVersion !== 'string' ||
     !VERSION_PATTERN.test(body.minecraftVersion) ||
     !boundedText(body.packName, 160) ||
-    (body.worldName !== null && !boundedText(body.worldName, 80))
+    (body.worldName != null && !boundedText(body.worldName, 80))
   ) {
     return noStoreJson({error: 'A device name, a Minecraft version and a pack are required.'}, 400);
   }
@@ -226,7 +183,7 @@ async function createWorld(request: Request, db: D1Database, url: URL): Promise<
     {
       minecraftVersion: body.minecraftVersion,
       packName: body.packName,
-      worldName: body.worldName as string | null,
+      worldName: (body.worldName as string | null | undefined) ?? null,
     },
     now,
   );
@@ -407,6 +364,14 @@ async function copyPack(db: D1Database, userId: string, world: WorldRow): Promis
            ON CONFLICT DO NOTHING`,
         )
         .bind(world.id, trees.length, world.id, userId, JSON.stringify(trees)),
+      db
+        .prepare(
+          `INSERT INTO account_tree_worlds (user_id, tree_id, world_name)
+           SELECT ?, w.tree_id, w.world_name FROM account_tree_worlds w
+           WHERE w.user_id = ? AND w.tree_id IN (SELECT value FROM json_each(?))
+           ON CONFLICT DO NOTHING`,
+        )
+        .bind(world.id, userId, JSON.stringify(trees)),
     );
   }
   if (choiceCount > 0) {

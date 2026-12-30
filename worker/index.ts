@@ -39,6 +39,12 @@ import {
   accountLinkRedirect,
   handleAccountSync,
 } from './accountSync.ts';
+import {
+  SHARED_TREES_ROUTE,
+  SHARED_TREE_PAGE_PREFIX,
+  handleSharedTrees,
+  sharedTreeRedirect,
+} from './sharedTrees.ts';
 import {DONATIONS_ROUTE, handleDonations} from './donations.ts';
 
 const PERMISSIONS_POLICY =
@@ -205,6 +211,18 @@ async function dispatchRequest(
   }
   if (url.pathname.startsWith(ACCOUNT_SYNC_ROUTE_PREFIX)) {
     return handleAccountSync(request, runtime, url);
+  }
+  if (
+    url.pathname === SHARED_TREES_ROUTE ||
+    url.pathname.startsWith(`${SHARED_TREES_ROUTE}/`)
+  ) {
+    return handleSharedTrees(request, runtime, url);
+  }
+  if (
+    url.pathname.startsWith(SHARED_TREE_PAGE_PREFIX) &&
+    (request.method === 'GET' || request.method === 'HEAD')
+  ) {
+    return sharedTreeRedirect(url);
   }
   if (url.pathname === ACCOUNT_LINK_PAGE && (request.method === 'GET' || request.method === 'HEAD')) {
     return accountLinkRedirect(url);

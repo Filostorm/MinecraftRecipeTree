@@ -32,6 +32,7 @@ import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.GameRenderer;
@@ -51,6 +52,13 @@ import net.minecraftforge.fml.loading.FMLPaths;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
+import com.recipetree.share.PackZip;
+import com.recipetree.share.TreeLinks;
+
+import static com.recipetree.text.RecipeTreeText.counted;
+import static com.recipetree.text.RecipeTreeText.onOff;
+import static com.recipetree.text.RecipeTreeText.text;
+
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -67,6 +75,7 @@ import java.util.Set;
 /** Lightweight, lazy in-game planner. JEI remains the recipe renderer and source of truth. */
 public final class RecipeTreeScreen extends Screen {
     private static final Gson SHARE_GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final ItemStack RECIPE_BOOK = new ItemStack(net.minecraft.world.item.Items.KNOWLEDGE_BOOK);
     private static final String SHARE_FORMAT = "minecraft-recipe-tree";
     private static final int SHARE_VERSION = 1;
     private static final int MAX_SHARE_BYTES = 1_048_576;
@@ -227,7 +236,7 @@ public final class RecipeTreeScreen extends Screen {
             String preferredRecipeKey,
             OutputHistory history,
             boolean addToHistory) {
-        super(Component.translatable("screen.jeiexport.recipe_tree"));
+        super(Component.literal(text("game.planner")));
         this.restoringHistory = !addToHistory;
         this.target = target.copyWithCount(1);
         this.runtime = runtime;
@@ -446,12 +455,13 @@ public final class RecipeTreeScreen extends Screen {
                 .bounds(placement.left, placement.top, placement.width, 20).build());
         placement = toolbar.place(22);
         historyButton = addRenderableWidget(Button.builder(Component.empty(), button -> openHistory())
+                .tooltip(Tooltip.create(Component.literal(text("toolbar.history"))))
                 .bounds(placement.left, placement.top, placement.width, 20).build());
         placement = toolbar.place(22);
         nextButton = addRenderableWidget(Button.builder(Component.literal(">"), button -> navigateHistory(1))
                 .bounds(placement.left, placement.top, placement.width, 20).build());
         placement = toolbar.place(78);
-        addRenderableWidget(Button.builder(Component.translatable("button.jeiexport.open_jei"), button -> openJei())
+        addRenderableWidget(Button.builder(Component.literal(text("common.open_jei")), button -> openJei())
                 .bounds(placement.left, placement.top, placement.width, 20).build());
 
         placement = toolbar.place(90);
@@ -461,7 +471,7 @@ public final class RecipeTreeScreen extends Screen {
                 placement.left + 28,
                 placement.top,
                 62,
-                "Requested output",
+                text("toolbar.amount_name"),
                 requestedAmount);
         amountBox.setResponder(this::changeRequestedAmount);
         placement = toolbar.place(78);
@@ -469,13 +479,13 @@ public final class RecipeTreeScreen extends Screen {
                 .bounds(placement.left, placement.top, placement.width, 20).build());
 
         placement = toolbar.place(104);
-        addRenderableWidget(Button.builder(Component.literal("Import / Export"),
+        addRenderableWidget(Button.builder(Component.literal(text("toolbar.transfer")),
                         button -> minecraft.setScreen(new TransferScreen()))
                 .bounds(placement.left, placement.top, placement.width, 20).build());
         placement = toolbar.place(58);
-        addRenderableWidget(Button.builder(Component.literal("Center"), button -> centerTree())
+        addRenderableWidget(Button.builder(Component.literal(text("toolbar.center")), button -> centerTree())
                 .bounds(placement.left, placement.top, placement.width, 20).build());
-        placement = toolbar.place(108);
+        placement = toolbar.place(22);
         recipeBookButton = addRenderableWidget(Button.builder(
                         Component.empty(), button -> toggleRecipeBook())
                 .bounds(placement.left, placement.top, placement.width, 20).build());
@@ -552,11 +562,10 @@ public final class RecipeTreeScreen extends Screen {
         seenSyncUpdates = version;
         if (outcome.replacement() != null) {
             outcome.replacement().seenSyncUpdates = version;
-            outcome.replacement().status = "Updated from another device";
+            outcome.replacement().status = text("tree.updated_elsewhere");
             minecraft.setScreen(outcome.replacement());
         } else if (outcome.added() > 0) {
-            status = outcome.added() + (outcome.added() == 1 ? " tree" : " trees")
-                    + " synced from another device. Open History to view.";
+            status = counted("tree.synced", outcome.added());
             updateButtons();
         }
     }
@@ -612,7 +621,8 @@ public final class RecipeTreeScreen extends Screen {
         graphics.drawString(font, targetName, panelLeft + 34, panelTop + 13, 0xffffffff, false);
 
         Optional<RecipePage<?>> current = currentPage();
-        String pageText = pages.isEmpty() ? "No JEI recipe" : (pageIndex + 1) + " / " + pages.size();
+        String pageText = pages.isEmpty() ? text("toolbar.no_jei_recipe")
+                : text("toolbar.position", "n", pageIndex + 1, "total", pages.size());
         int pageX = panelLeft + (panelWidth - font.width(pageText)) / 2;
         graphics.drawString(font, pageText, pageX, panelTop + 13, 0xffaeb7aa, false);
         current.ifPresent(page -> {
@@ -623,10 +633,11 @@ public final class RecipeTreeScreen extends Screen {
                     panelLeft + panelWidth - 12 - font.width(categoryTitle), panelTop + 13, 0xffd7e6ce, false);
         });
 
-        graphics.drawString(font, "AMT", amountLabelX, amountLabelY, 0xff8f9b8b, false);
+        graphics.drawString(font, text("toolbar.amount"), amountLabelX, amountLabelY, 0xff8f9b8b, false);
 
         super.render(graphics, mouseX, mouseY, partialTick);
         renderHistoryClock(graphics);
+        renderRecipeBookIcon(graphics);
 
         if (!status.isEmpty()) {
             graphics.fill(panelLeft + 1, panelTop + panelHeight - 22,
@@ -656,7 +667,7 @@ public final class RecipeTreeScreen extends Screen {
         invalidateTreeLayout();
         invalidatePlanSummary();
         history.finishEdit(this);
-        status = "Reusable input " + (reusable ? "enabled" : "disabled");
+        status = text(reusable ? "tree.reusable_on" : "tree.reusable_off");
     }
 
     private void updateReusablePreference(PlanNode node, String recipe, List<ITypedIngredient<?>> options, boolean reusable) {
@@ -671,6 +682,21 @@ public final class RecipeTreeScreen extends Screen {
         if (node.parent == null) return;
         node.reusableOverride = reusable;
         node.refreshReusable();
+    }
+
+    /** The game's own recipe book, framed while only discovered recipes are shown. */
+    private void renderRecipeBookIcon(GuiGraphics graphics) {
+        if (recipeBookButton == null || !recipeBookButton.visible) return;
+        int left = recipeBookButton.getX();
+        int top = recipeBookButton.getY();
+        int right = left + recipeBookButton.getWidth();
+        int bottom = top + recipeBookButton.getHeight();
+        graphics.renderItem(RECIPE_BOOK, (left + right) / 2 - 8, (top + bottom) / 2 - 8);
+        if (!recipeBookMode) return;
+        graphics.fill(left, top, right, top + 1, 0xff9fcf7f);
+        graphics.fill(left, bottom - 1, right, bottom, 0xff9fcf7f);
+        graphics.fill(left, top, left + 1, bottom, 0xff9fcf7f);
+        graphics.fill(right - 1, top, right, bottom, 0xff9fcf7f);
     }
 
     private void renderHistoryClock(GuiGraphics graphics) {
@@ -1416,7 +1442,7 @@ public final class RecipeTreeScreen extends Screen {
         int reservedHeight = bounds.height;
 
         if (node == null) {
-            graphics.drawCenteredString(font, "Hover a recipe node",
+            graphics.drawCenteredString(font, text("panel.hover_node"),
                     reservedLeft + reservedWidth / 2, reservedTop + reservedHeight / 2 - 4, 0xff8f9b8b);
             return;
         }
@@ -1434,22 +1460,22 @@ public final class RecipeTreeScreen extends Screen {
                 undiscovered ? 0xff8fc1ff : (noRecipes ? 0xffb8bdc2 : 0xffffffff), false);
         if (node.recipe == null) {
             if (noRecipes) {
-                graphics.drawCenteredString(font, "No recipes",
+                graphics.drawCenteredString(font, text("common.no_recipes"),
                         reservedLeft + reservedWidth / 2, reservedTop + reservedHeight / 2 - 4,
                         0xffb8bdc2);
                 return;
             }
             Component attackKey = minecraft == null
-                    ? Component.literal("Left Button")
+                    ? Component.literal(text("panel.left_button"))
                     : minecraft.options.keyAttack.getTranslatedKeyMessage();
-            String action = attackKey.getString() + " Select recipe";
+            String action = text("panel.select_recipe", "button", attackKey.getString());
             String selectHint = font.plainSubstrByWidth(action, Math.max(1, reservedWidth - 12));
             graphics.drawCenteredString(font, selectHint,
                     reservedLeft + reservedWidth / 2, reservedTop + reservedHeight / 2 - 9,
                     0xffffffff);
             if (node.hasIngredientOptions()) {
-                String optionHint = "Scroll to change item " + (node.ingredientOptionIndex + 1)
-                        + " / " + node.ingredientOptions.size();
+                String optionHint = text("panel.change_item",
+                        "n", node.ingredientOptionIndex + 1, "total", node.ingredientOptions.size());
                 graphics.drawCenteredString(font, optionHint,
                         reservedLeft + reservedWidth / 2, reservedTop + reservedHeight / 2 + 17,
                         0xffaeb7aa);
@@ -2071,13 +2097,14 @@ public final class RecipeTreeScreen extends Screen {
             renderRecipePreview(graphics, preview, hoveredPlanNode, mouseX, mouseY, boxes);
             int footerY = preview.top + preview.height;
             graphics.fill(content.left, footerY, content.left + content.width, footerY + footerHeight, 0xf0181a1b);
-            graphics.drawString(font, "Required: " + formatIngredientQuantity(hoveredPlanNode.ingredient, hoveredPlanNode.quantity),
+            graphics.drawString(font, text("panel.required", "amount",
+                            formatIngredientQuantity(hoveredPlanNode.ingredient, hoveredPlanNode.quantity)),
                     content.left + 4, footerY + 3, 0xffd7e6ce, false);
             if (hoveredPlanNode.parent != null) {
                 reusableToggleArea = new SummarySectionBounds(content.left + 4, footerY + 17, Math.max(1, content.width - 8), 20);
                 graphics.fill(reusableToggleArea.left, reusableToggleArea.top,
                         reusableToggleArea.left + reusableToggleArea.width, reusableToggleArea.top + 20, 0xff354331);
-                graphics.drawString(font, "Reusable: " + (hoveredPlanNode.manualReusableInput ? "ON" : "OFF") + " (R)",
+                graphics.drawString(font, text("panel.reusable", "state", onOff(hoveredPlanNode.manualReusableInput)),
                         reusableToggleArea.left + 4, reusableToggleArea.top + 6, 0xffffffff, false);
             }
             int summaryTop = footerY + footerHeight + 6;
@@ -2103,7 +2130,7 @@ public final class RecipeTreeScreen extends Screen {
             materialSummaryScroll = renderSummarySection(
                     graphics,
                     content,
-                    "Materials (" + summary.materials.size() + ")",
+                    text("common.type_choices", "type", text("panel.materials"), "n", summary.materials.size()),
                     summary.materials,
                     SummaryKind.MATERIAL,
                     materialSummaryScroll,
@@ -2113,7 +2140,7 @@ public final class RecipeTreeScreen extends Screen {
         } else {
             byproductsToggleArea = new SummarySectionBounds(content.left + 4, content.top, content.width - 8, 20);
             graphics.fill(content.left, content.top, content.left + content.width, content.top + 20, 0xff354331);
-            graphics.drawString(font, "Use byproducts: " + (useByproducts ? "ON" : "OFF"), content.left + 4, content.top + 6, 0xffffffff, false);
+            graphics.drawString(font, text("panel.use_byproducts", "state", onOff(useByproducts)), content.left + 4, content.top + 6, 0xffffffff, false);
             content = new SummarySectionBounds(content.left, content.top + 24, content.width, Math.max(1, content.height - 24));
             byproductSummaryArea = content;
             if (compactMode) {
@@ -2130,7 +2157,7 @@ public final class RecipeTreeScreen extends Screen {
                 byproductSummaryScroll = renderSummarySection(
                         graphics,
                         content,
-                        "Byproducts (" + summary.byproducts.size() + ")",
+                        text("common.type_choices", "type", text("panel.byproducts"), "n", summary.byproducts.size()),
                         summary.byproducts,
                         SummaryKind.BYPRODUCT,
                         byproductSummaryScroll,
@@ -2154,7 +2181,7 @@ public final class RecipeTreeScreen extends Screen {
         int visibleRows = Math.max(0, (bounds.height - 20) / SUMMARY_ROW_HEIGHT);
         int maximumScroll = Math.max(0, entries.size() - visibleRows);
         int scroll = Mth.clamp(requestedScroll, 0, maximumScroll);
-        String title = "Types (" + entries.size() + ")";
+        String title = text("common.type_choices", "type", text("panel.types"), "n", entries.size());
         graphics.drawString(font,
                 font.plainSubstrByWidth(title, Math.max(1, bounds.width - 10)),
                 bounds.left + 5,
@@ -2196,7 +2223,7 @@ public final class RecipeTreeScreen extends Screen {
                     machineIcon.draw(graphics, bounds.left + 4, rowTop + 2);
                 }
             }
-            String usage = entry.crafts + (entry.crafts == 1 ? " use" : " uses");
+            String usage = counted("panel.use", entry.crafts);
             int usageLeft = bounds.left + bounds.width - 5 - font.width(usage);
             int nameWidth = Math.max(1, usageLeft - (bounds.left + 24) - 4);
             graphics.drawString(
@@ -2293,7 +2320,7 @@ public final class RecipeTreeScreen extends Screen {
                         0xff8fc1ff, false);
             }
             String amount = entry.remaining == 0
-                    ? (kind == SummaryKind.MATERIAL ? "covered" : "used")
+                    ? (kind == SummaryKind.MATERIAL ? text("panel.covered") : text("panel.used"))
                     : formatIngredientQuantity(entry.ingredient, entry.remaining);
             int amountColor = entry.remaining < entry.gross
                     ? (kind == SummaryKind.MATERIAL ? 0xff70db8c : 0xffffc857)
@@ -2439,12 +2466,11 @@ public final class RecipeTreeScreen extends Screen {
                     }
                     List<Component> tooltip = new ArrayList<>();
                     tooltip.add(Component.literal(row.entry.title).withStyle(ChatFormatting.WHITE));
-                    tooltip.add(Component.literal(row.entry.crafts
-                                    + (row.entry.crafts == 1 ? " total use" : " total uses"))
+                    tooltip.add(Component.literal(counted("panel.uses", row.entry.crafts))
                             .withStyle(ChatFormatting.GRAY));
                     tooltip.add(Component.literal(row.entry.key.equals(selectedProcessKey)
-                                    ? "Click: clear highlight"
-                                    : "Click: highlight matching nodes")
+                                    ? text("panel.clear_highlight")
+                                    : text("panel.highlight"))
                             .withStyle(ChatFormatting.DARK_GRAY));
                     graphics.renderComponentTooltip(font, tooltip, mouseX, mouseY);
                 });
@@ -2455,26 +2481,26 @@ public final class RecipeTreeScreen extends Screen {
                     List<Component> tooltip = new ArrayList<>(ingredientTooltip(row.entry.ingredient));
                     appendDiscoveryTooltip(tooltip, row.entry.ingredient);
                     String totalLabel = row.kind == SummaryKind.MATERIAL
-                            ? "Gross material demand: "
-                            : "Total byproduct: ";
-                    tooltip.add(Component.literal(totalLabel
-                            + formatIngredientQuantity(row.entry.ingredient, row.entry.gross))
+                            ? "panel.gross_material"
+                            : "panel.gross_byproduct";
+                    tooltip.add(Component.literal(text(totalLabel, "amount",
+                            formatIngredientQuantity(row.entry.ingredient, row.entry.gross)))
                             .withStyle(ChatFormatting.GRAY));
                     if (row.entry.remaining < row.entry.gross) {
                         String remainingLabel = row.kind == SummaryKind.MATERIAL
-                                ? "Still required: "
-                                : "Remaining byproduct: ";
-                        tooltip.add(Component.literal(remainingLabel
-                                + formatIngredientQuantity(row.entry.ingredient, row.entry.remaining))
+                                ? "panel.left_material"
+                                : "panel.left_byproduct";
+                        tooltip.add(Component.literal(text(remainingLabel, "amount",
+                                formatIngredientQuantity(row.entry.ingredient, row.entry.remaining)))
                                 .withStyle(row.kind == SummaryKind.MATERIAL
                                         ? ChatFormatting.GREEN
                                         : ChatFormatting.GOLD));
                     }
                     String action = row.kind == SummaryKind.MATERIAL
-                            ? "Click: select input recipe"
+                            ? text("panel.click_material")
                             : (row.entry.nodes.size() > 1
-                                    ? "Click: cycle through source nodes"
-                                    : "Click: center source node");
+                                    ? text("panel.click_byproducts")
+                                    : text("panel.click_byproduct"));
                     tooltip.add(Component.literal(action).withStyle(ChatFormatting.DARK_GRAY));
                     graphics.renderComponentTooltip(font, tooltip, mouseX, mouseY);
                 });
@@ -2610,7 +2636,7 @@ public final class RecipeTreeScreen extends Screen {
                     "Cannot activate {} summary entry {} because it has no source tree node",
                     row.kind,
                     ingredientDisplayName(row.entry.ingredient));
-            status = "Summary entry has no source node";
+            status = text("panel.no_source");
             return;
         }
         if (row.kind == SummaryKind.MATERIAL) {
@@ -2629,8 +2655,8 @@ public final class RecipeTreeScreen extends Screen {
         previewNode = sourceNode;
         if (centerTreeOnNode(sourceNode)) {
             status = row.entry.nodes.size() == 1
-                    ? "Centered byproduct source"
-                    : "Centered byproduct source " + (sourceIndex + 1) + "/" + row.entry.nodes.size();
+                    ? text("panel.centered_source")
+                    : text("panel.centered_source_of", "n", sourceIndex + 1, "total", row.entry.nodes.size());
         }
     }
 
@@ -2646,10 +2672,10 @@ public final class RecipeTreeScreen extends Screen {
     private void toggleProcessHighlight(ProcessSummary process) {
         if (process.key.equals(selectedProcessKey)) {
             selectedProcessKey = null;
-            status = "Type highlight cleared";
+            status = text("panel.highlight_cleared");
         } else {
             selectedProcessKey = process.key;
-            status = process.title + " highlighted";
+            status = text("panel.highlighted", "type", process.title);
         }
     }
 
@@ -2711,7 +2737,7 @@ public final class RecipeTreeScreen extends Screen {
                 ? List.copyOf(pages)
                 : collectPagesFor(selected, RecipeIngredientRole.OUTPUT);
         if (choices.isEmpty() && !selectedNode.hasIngredientOptions()) {
-            status = "No input recipes found for " + ingredientDisplayName(selected);
+            status = text("tree.no_input_recipes", "item", ingredientDisplayName(selected));
             return Optional.empty();
         }
         return Optional.of(new RecipePickerScreen(
@@ -2727,7 +2753,7 @@ public final class RecipeTreeScreen extends Screen {
                 .map(page -> new RecipeChoice(selected, page, true))
                 .toList();
         if (choices.isEmpty()) {
-            status = "No recipe outputs found for " + ingredientDisplayName(selected);
+            status = text("tree.no_outputs", "item", ingredientDisplayName(selected));
             return;
         }
         minecraft.setScreen(new RecipePickerScreen(
@@ -2742,7 +2768,7 @@ public final class RecipeTreeScreen extends Screen {
         if (destination != null && minecraft != null) {
             minecraft.setScreen(destination);
         } else if (history.canMove(delta)) {
-            status = "Saved recipe history entry is unavailable in this modpack";
+            status = text("tree.unavailable");
         }
     }
 
@@ -2792,7 +2818,7 @@ public final class RecipeTreeScreen extends Screen {
             } else {
                 centerTreeRequested = true;
             }
-            status = stack.getHoverName().getString() + " is already a starting node";
+            status = text("tree.root_exists", "item", stack.getHoverName().getString());
             return this;
         }
         return new OpenItemChoiceScreen(
@@ -2833,7 +2859,7 @@ public final class RecipeTreeScreen extends Screen {
         }
         ITypedIngredient<?> typed = typedItem(stack.copyWithCount(1));
         if (startingNodes.stream().anyMatch(node -> sameIngredient(node.ingredient, typed))) {
-            status = stack.getHoverName().getString() + " is already a starting node";
+            status = text("tree.root_exists", "item", stack.getHoverName().getString());
             minecraft.setScreen(this);
             return;
         }
@@ -2857,8 +2883,8 @@ public final class RecipeTreeScreen extends Screen {
         treeViewInitialized = false;
         centerTreeRequested = true;
         history.finishEdit(this);
-        status = "Added " + stack.getHoverName().getString() + " as starting node "
-                + startingNodes.size();
+        status = text("tree.root_added",
+                "item", stack.getHoverName().getString(), "n", startingNodes.size());
         if (selectedPreferredRecipe) {
             minecraft.setScreen(this);
         } else {
@@ -2904,7 +2930,7 @@ public final class RecipeTreeScreen extends Screen {
         treeViewInitialized = false;
         centerTreeRequested = true;
         history.finishEdit(this);
-        status = "Removed " + ingredientDisplayName(removable.ingredient) + " starting node";
+        status = text("tree.root_removed", "item", ingredientDisplayName(removable.ingredient));
         minecraft.setScreen(this);
     }
 
@@ -2922,7 +2948,7 @@ public final class RecipeTreeScreen extends Screen {
 
     private void centerTree() {
         centerTreeRequested = true;
-        status = "Tree centered";
+        status = text("tree.centered");
     }
 
     private boolean centerTreeOnNode(PlanNode targetNode) {
@@ -2931,7 +2957,7 @@ public final class RecipeTreeScreen extends Screen {
             JeiExportMod.LOGGER.warn(
                     "Could not center the tree on byproduct source {} because its node is no longer in the plan",
                     ingredientDisplayName(targetNode.ingredient));
-            status = "Byproduct source is no longer in the tree";
+            status = text("panel.source_missing");
             return false;
         }
         double nodeCenterX = node.left + node.width / 2.0;
@@ -2950,9 +2976,7 @@ public final class RecipeTreeScreen extends Screen {
         invalidatePlanSummary();
         invalidateTreeLayout();
         updateButtons();
-        status = useByproducts
-                ? "Byproducts now reduce matching material requirements"
-                : "Byproduct allocation disabled";
+        status = text(useByproducts ? "tree.byproducts_on" : "tree.byproducts_off");
     }
 
     private void toggleRecipeBook() {
@@ -2962,9 +2986,7 @@ public final class RecipeTreeScreen extends Screen {
         invalidatePlanSummary();
         treeViewInitialized = false;
         updateButtons();
-        status = recipeBookMode
-                ? "Discovered ingredients collapsed"
-                : "Discovered ingredient branches restored";
+        status = text(recipeBookMode ? "tree.only_discovered" : "tree.all_recipes");
     }
 
     private boolean isRecipeBookCollapsed(PlanNode node) {
@@ -3036,8 +3058,8 @@ public final class RecipeTreeScreen extends Screen {
         ingredient.getItemStack()
                 .filter(stack -> !stack.isEmpty())
                 .ifPresent(stack -> tooltip.add(progress.hasDiscovered(stack)
-                        ? Component.literal("Discovered").withStyle(ChatFormatting.GREEN)
-                        : Component.literal("Undiscovered").withStyle(ChatFormatting.BLUE)));
+                        ? Component.literal(text("panel.discovered")).withStyle(ChatFormatting.GREEN)
+                        : Component.literal(text("panel.undiscovered")).withStyle(ChatFormatting.BLUE)));
     }
 
     private void expandFavoriteIngredients(PlanNode node) {
@@ -3156,19 +3178,7 @@ public final class RecipeTreeScreen extends Screen {
         share.addProperty("format", SHARE_FORMAT);
         share.addProperty("version", SHARE_VERSION);
         share.addProperty("createdAt", Instant.now().toString());
-        JsonObject pack = new JsonObject();
-        pack.addProperty("minecraftVersion", SharedConstants.getCurrentVersion().getName());
-        try {
-            PackIdentity identity = PackIdentityResolver.resolve(FMLPaths.GAMEDIR.get());
-            pack.addProperty("name", identity.name());
-            if (identity.version() != null) pack.addProperty("version", identity.version());
-        } catch (Exception error) {
-            JeiExportMod.LOGGER.warn(
-                    "Could not resolve the installed pack identity for a shared tree history",
-                    error);
-            pack.addProperty("name", "In-game recipe viewer");
-        }
-        share.add("pack", pack);
+        share.add("pack", RecipeTreeSyncClient.currentPack());
         share.addProperty("rootKey", portableItemKey(target));
         share.addProperty("direction", "inputs");
         RecipeTreeProgress.RecipeHistoryEntry historySnapshot = historyEntry();
@@ -3193,22 +3203,6 @@ public final class RecipeTreeScreen extends Screen {
                 });
         share.add("reusableInputs", reusable);
         return SHARE_GSON.toJson(share);
-    }
-
-    private void shareTree() {
-        if (minecraft == null) return;
-        try {
-            String json = sharedTreeJson();
-            minecraft.keyboardHandler.setClipboard(json);
-            Path directory = RecipeTreeShareFiles.directory(FMLPaths.CONFIGDIR.get());
-            Files.createDirectories(directory);
-            Path output = directory.resolve("tree-" + java.util.UUID.randomUUID() + ".mrtree.json");
-            Files.writeString(output, json, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
-            minecraft.setScreen(new ShareInstructionsScreen(output.getFileName().toString()));
-        } catch (Exception error) {
-            JeiExportMod.LOGGER.error("Could not share the current recipe tree", error);
-            status = "Tree share failed: " + error.getMessage();
-        }
     }
 
     private ItemStack itemForPortableKey(String key) {
@@ -3284,7 +3278,8 @@ public final class RecipeTreeScreen extends Screen {
         return node;
     }
 
-    private void applySharedTree(JsonObject share) {
+    /** Returns how many choices were not recipes, which only the website can show. */
+    private int applySharedTree(JsonObject share) {
         JsonObject plan = share.has("productionPlan") && share.get("productionPlan").isJsonObject()
                 ? share.getAsJsonObject("productionPlan") : null;
         if (plan != null && plan.has("amount")) {
@@ -3314,7 +3309,7 @@ public final class RecipeTreeScreen extends Screen {
                 JsonObject sharedRoot = element.getAsJsonObject();
                 ItemStack rootStack = itemForPortableKey(requiredString(sharedRoot, "rootKey", 512));
                 if (rootStack.isEmpty()) {
-                    throw new IllegalArgumentException("A shared starting item is unavailable");
+                    throw new IllegalArgumentException(text("transfer.item_missing"));
                 }
                 long rootAmount = requestedQuantity();
                 if (sharedRoot.has("productionPlan")
@@ -3347,8 +3342,7 @@ public final class RecipeTreeScreen extends Screen {
         recipeBoxes = List.of();
         treeViewInitialized = false;
         treeZoom = 1.0f;
-        status = skipped == 0 ? "Shared tree imported" : "Shared tree imported; " + skipped
-                + " non-recipe source(s) left collapsed";
+        return skipped;
     }
 
     private int applySharedSelections(JsonArray selections, int rootIndex, boolean primaryRoot) {
@@ -3382,7 +3376,7 @@ public final class RecipeTreeScreen extends Screen {
                     .filter(page -> page.key.equals(recipeKey))
                     .findFirst()
                     .orElseThrow(() -> new IllegalArgumentException(
-                            "Recipe " + recipeKey + " is not available in this modpack"));
+                            text("transfer.recipe_missing", "recipe", recipeKey)));
             node.setRecipe(recipe);
             if (primaryRoot && path.isEmpty()) selectRecipe(recipeKey);
         }
@@ -3404,18 +3398,12 @@ public final class RecipeTreeScreen extends Screen {
         node.children.forEach(this::clearImportedReusablePreferences);
     }
 
-    private void importTree(Path importPath) {
+    /** Opens a shared tree. {@code imported} says where it came from once that worked. */
+    private void importTree(String raw, String imported) {
         if (minecraft == null) return;
         try {
-            Optional<Path> importFile = Optional.ofNullable(importPath);
-            String raw = importPath == null ? minecraft.keyboardHandler.getClipboard()
-                    : RecipeTreeTransfer.readBoundedUtf8(importPath);
-            if (raw == null || raw.isBlank()) {
-                throw new IllegalArgumentException(
-                        "No .mrtree.json file is in config/recipe-tree-shares and the clipboard is empty");
-            }
             if (raw.getBytes(StandardCharsets.UTF_8).length > MAX_SHARE_BYTES) {
-                throw new IllegalArgumentException("Shared tree exceeds the 1 MiB limit");
+                throw new IllegalArgumentException(text("transfer.too_large"));
             }
             JsonElement parsed = RecipeTreeTransfer.validate(raw);
             if (!parsed.isJsonObject()) throw new IllegalArgumentException("Shared tree must be JSON");
@@ -3425,50 +3413,51 @@ public final class RecipeTreeScreen extends Screen {
                 throw new IllegalArgumentException("Unsupported recipe tree share version");
             }
             if (!"inputs".equals(requiredString(share, "direction", 16))) {
-                throw new IllegalArgumentException("The in-game viewer currently imports ingredient trees only");
+                throw new IllegalArgumentException(text("transfer.inputs_only"));
             }
             JsonObject pack = share.getAsJsonObject("pack");
             String shareMinecraft = pack == null ? "" : requiredString(pack, "minecraftVersion", 40);
             String currentMinecraft = SharedConstants.getCurrentVersion().getName();
             if (!currentMinecraft.equals(shareMinecraft)) {
-                throw new IllegalArgumentException("Tree is for Minecraft " + shareMinecraft
-                        + ", not " + currentMinecraft);
+                throw new IllegalArgumentException(text("transfer.wrong_version",
+                        "theirs", shareMinecraft, "ours", currentMinecraft));
             }
             ItemStack importedTarget = itemForPortableKey(requiredString(share, "rootKey", 512));
             if (importedTarget.isEmpty()) {
-                throw new IllegalArgumentException("Starting item is unavailable in this modpack");
+                throw new IllegalArgumentException(text("transfer.item_missing"));
             }
-            RecipeTreeScreen imported = new RecipeTreeScreen(
+            RecipeTreeScreen opened = new RecipeTreeScreen(
                     importedTarget, runtime, List.of(importedTarget), compactMode,
                     null, history, false);
-            imported.restoringHistory = true;
-            try { imported.applySharedTree(share); }
-            finally { imported.restoringHistory = false; }
-            imported.startingNodes.forEach(imported::clearImportedReusablePreferences);
+            opened.restoringHistory = true;
+            int skipped;
+            try { skipped = opened.applySharedTree(share); }
+            finally { opened.restoringHistory = false; }
+            opened.startingNodes.forEach(opened::clearImportedReusablePreferences);
             if (share.has("reusableInputs")) {
                 for (JsonElement element : share.getAsJsonArray("reusableInputs")) {
                     JsonObject value = element.getAsJsonObject();
                     List<Integer> path = new ArrayList<>();
                     value.getAsJsonArray("path").forEach(part -> path.add(part.getAsInt()));
-                    PlanNode node = imported.nodeAtImportedPath(path);
-                    imported.selectPortableIngredient(node, value.get("itemKey").getAsString());
-                    if (!imported.ingredientKey(node.ingredient).equals(value.get("itemKey").getAsString()))
+                    PlanNode node = opened.nodeAtImportedPath(path);
+                    opened.selectPortableIngredient(node, value.get("itemKey").getAsString());
+                    if (!opened.ingredientKey(node.ingredient).equals(value.get("itemKey").getAsString()))
                         throw new IllegalArgumentException("Reusable input does not match its recipe branch");
-                    imported.restoreReusable(node, true);
+                    opened.restoreReusable(node, true);
                 }
             }
-            imported.startingNodes.forEach(root -> root.updateQuantity(root.quantity));
-            imported.invalidateTreeLayout();
-            imported.invalidatePlanSummary();
-            history.push(imported);
-            imported.status += importFile
-                    .map(path -> " from " + path.getFileName())
-                    .orElse(" from clipboard");
-            minecraft.setScreen(imported);
+            opened.startingNodes.forEach(root -> root.updateQuantity(root.quantity));
+            opened.invalidateTreeLayout();
+            opened.invalidatePlanSummary();
+            history.push(opened);
+            opened.status = skipped == 0 ? imported
+                    : counted("transfer.imported_skipped", skipped, "imported", imported);
+            minecraft.setScreen(opened);
         } catch (Exception error) {
             JeiExportMod.LOGGER.error("Could not import the recipe tree", error);
-            status = "Import failed: " + error.getMessage();
+            status = text("transfer.import_failed", "reason", error.getMessage());
             if (minecraft.screen instanceof TransferScreen transfer) transfer.message = status;
+            if (minecraft.screen instanceof TreeFilesScreen saved) saved.message = status;
         }
     }
 
@@ -3517,7 +3506,7 @@ public final class RecipeTreeScreen extends Screen {
                         "[jeiexport] Requested output scroll was ignored because the amount field is invalid: '{}'",
                         requestedAmount,
                         error);
-                status = "Enter an output amount from 1 to 999 before scrolling";
+                status = text("tree.amount_invalid_scroll");
                 return true;
             }
         }
@@ -3578,15 +3567,15 @@ public final class RecipeTreeScreen extends Screen {
                 throw new IllegalArgumentException("amount");
             }
             progress.savePlan(target, new RecipeTreeProgress.SavedPlan(amount, page.key));
-            status = "Plan saved locally";
+            status = text("tree.plan_saved");
         } catch (IllegalArgumentException error) {
-            status = "Enter an output amount from 1 to 999";
+            status = text("tree.amount_invalid");
         }
     }
 
     private void saveSnapshot() {
         history.saveSnapshot(this);
-        status = "Tree snapshot saved for comparison";
+        status = text("transfer.snapshot_saved");
     }
 
     private void restorePlan() {
@@ -3635,14 +3624,14 @@ public final class RecipeTreeScreen extends Screen {
         previousButton.active = history.canMove(-1);
         nextButton.active = history.canMove(1);
         if (historyButton != null) historyButton.active = history.size() > 0;
-        modeButton.setMessage(Component.literal(compactMode ? "Details" : "Compact"));
+        modeButton.setMessage(Component.literal(text(compactMode ? "toolbar.details" : "toolbar.compact")));
         if (useByproductsButton != null) {
             if (useByproductsButton != null) useByproductsButton.setMessage(Component.literal(
-                    useByproducts ? "Byproducts: ON" : "Use byproducts"));
+                    text("panel.use_byproducts", "state", onOff(useByproducts))));
         }
         if (recipeBookButton != null) {
-            recipeBookButton.setMessage(Component.literal(
-                    recipeBookMode ? "Recipe book: ON" : "Recipe book"));
+            recipeBookButton.setTooltip(Tooltip.create(
+                    Component.literal(text("toolbar.book", "state", onOff(recipeBookMode)))));
         }
     }
 
@@ -3969,14 +3958,49 @@ public final class RecipeTreeScreen extends Screen {
         private int contentHeight;
         private double scrollOffset;
         private List<HistoryCardHitbox> hitboxes = List.of();
-        private int nextLegacyDepthIndex;
+        private int nextUncountedIndex;
         private final Set<Integer> comparisonEntries = new java.util.LinkedHashSet<>();
         private Button compareButton;
         private boolean comparisonMode;
         private String comparisonStatus = "";
 
+        /** The world whose trees are shown, or null for all of them. */
+        private String shownWorld;
+        /** Entry numbers in the order they are shown, newest first. */
+        private List<Integer> shownEntries = List.of();
+
+        private String worldOf(int entryIndex) {
+            return RecipeTreeSyncClient.get().worldOf(history.descriptor(entryIndex).syncId());
+        }
+
+        private List<Integer> entriesOfWorld() {
+            List<Integer> shown = new ArrayList<>();
+            for (int entryIndex = history.size() - 1; entryIndex >= 0; entryIndex--) {
+                if (shownWorld == null || shownWorld.equals(worldOf(entryIndex))) shown.add(entryIndex);
+            }
+            return shown;
+        }
+
+        private List<String> worlds() {
+            Set<String> names = new java.util.TreeSet<>();
+            for (int entryIndex = 0; entryIndex < history.size(); entryIndex++) {
+                String name = worldOf(entryIndex);
+                if (name != null) names.add(name);
+            }
+            return List.copyOf(names);
+        }
+
+        /** Goes to the next world, and after the last one back to all of them. */
+        private void showNextWorld() {
+            List<String> names = worlds();
+            int next = shownWorld == null ? 0 : names.indexOf(shownWorld) + 1;
+            shownWorld = next < names.size() ? names.get(next) : null;
+            scrollOffset = 0;
+            rebuildWidgets();
+        }
+
         private HistorySelectorScreen() {
-            super(Component.literal("Recipe tree history"));
+            super(Component.literal(text("history.title")));
         }
 
         @Override
@@ -3988,7 +4012,8 @@ public final class RecipeTreeScreen extends Screen {
             cardsLeft = panelLeft + 8;
             cardsTop = panelTop + 34;
             cardsRight = panelLeft + panelWidth - 8;
-            cardsBottom = panelTop + panelHeight - 30;
+            // The line of help has the row above the buttons to itself.
+            cardsBottom = panelTop + panelHeight - 44;
             int availableWidth = Math.max(1, cardsRight - cardsLeft);
             columns = Mth.clamp(
                     (availableWidth + CARD_GAP) / (MIN_CARD_WIDTH + CARD_GAP),
@@ -3996,18 +4021,30 @@ public final class RecipeTreeScreen extends Screen {
                     MAX_COLUMNS);
             cardWidth = Math.max(1,
                     (availableWidth - (columns - 1) * CARD_GAP) / columns);
-            int rows = (history.size() + columns - 1) / columns;
+            shownEntries = entriesOfWorld();
+            int rows = (shownEntries.size() + columns - 1) / columns;
             contentHeight = Math.max(0, rows * (CARD_HEIGHT + CARD_GAP) - CARD_GAP);
             scrollOffset = Mth.clamp(scrollOffset, 0, maximumScroll());
             compareButton = addRenderableWidget(Button.builder(
-                            Component.literal("Compare"),
+                            Component.literal(text("history.compare")),
                             button -> handleCompareButton())
                     .bounds(panelLeft + panelWidth - 168,
                             panelTop + panelHeight - 26,
                             92,
                             20)
                     .build());
-            addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
+            updateCompareButton();
+            if (worlds().size() > 1) {
+                String shown = shownWorld == null ? text("history.all_worlds")
+                        : text("history.world", "world", shownWorld);
+                int worldWidth = Math.min(170, panelWidth - 188);
+                addRenderableWidget(Button.builder(
+                                Component.literal(font.plainSubstrByWidth(shown, worldWidth - 10)),
+                                button -> showNextWorld())
+                        .bounds(panelLeft + 10, panelTop + panelHeight - 26, worldWidth, 20)
+                        .build());
+            }
+            addRenderableWidget(Button.builder(Component.literal(text("common.done")), button -> onClose())
                     .bounds(panelLeft + panelWidth - 68,
                             panelTop + panelHeight - 26,
                             58,
@@ -4022,10 +4059,10 @@ public final class RecipeTreeScreen extends Screen {
                     panelLeft + panelWidth, panelTop + panelHeight, 0xf0181a1b);
             graphics.fill(panelLeft, panelTop,
                     panelLeft + panelWidth, panelTop + 2, 0xff69a847);
-            graphics.drawString(font, "\u23f2  Recipe tree history",
+            graphics.drawString(font, "\u23f2  " + text("history.title"),
                     panelLeft + 10, panelTop + 13, 0xffffffff, false);
-            String count = history.size() + (history.size() == 1 ? " tree" : " trees")
-                    + " · " + history.snapshotCount() + " saved";
+            String count = text("history.count",
+                    "trees", counted("sync.trees", history.size()), "n", history.snapshotCount());
             graphics.drawString(font, count,
                     panelLeft + panelWidth - 10 - font.width(count),
                     panelTop + 13,
@@ -4034,8 +4071,8 @@ public final class RecipeTreeScreen extends Screen {
 
             List<HistoryCardHitbox> rendered = new ArrayList<>();
             graphics.enableScissor(cardsLeft, cardsTop, cardsRight, cardsBottom);
-            for (int displayIndex = 0; displayIndex < history.size(); displayIndex++) {
-                int entryIndex = history.size() - 1 - displayIndex;
+            for (int displayIndex = 0; displayIndex < shownEntries.size(); displayIndex++) {
+                int entryIndex = shownEntries.get(displayIndex);
                 int column = displayIndex % columns;
                 int row = displayIndex / columns;
                 int left = cardsLeft + column * (cardWidth + CARD_GAP);
@@ -4085,7 +4122,8 @@ public final class RecipeTreeScreen extends Screen {
                         0xffffffff,
                         false);
                 graphics.drawString(font,
-                        "Depth " + (entry.treeDepth() > 0 ? entry.treeDepth() : "..."),
+                        text("history.nodes", "n",
+                                history.counted(entryIndex) ? entry.selections().size() : "…"),
                         textLeft,
                         top + 20,
                         0xffc5d0c1,
@@ -4099,13 +4137,11 @@ public final class RecipeTreeScreen extends Screen {
             String footer = !comparisonStatus.isBlank()
                     ? comparisonStatus
                     : comparisonMode
-                    ? "Select two versions of the same output, then press Compare"
-                    : maximumScroll() > 0
-                    ? "Newest first - gold trees are saved snapshots; Compare selects versions"
-                    : "Gold trees are saved snapshots; Compare selects tree versions";
-            graphics.drawString(font, footer,
+                    ? text("history.footer_compare")
+                    : text(maximumScroll() > 0 ? "history.footer_newest" : "history.footer");
+            graphics.drawString(font, font.plainSubstrByWidth(footer, Math.max(1, panelWidth - 20)),
                     panelLeft + 10,
-                    panelTop + panelHeight - 20,
+                    panelTop + panelHeight - 38,
                     0xffaeb7aa,
                     false);
             renderScrollBar(graphics);
@@ -4141,7 +4177,7 @@ public final class RecipeTreeScreen extends Screen {
             RecipeTreeScreen destination = history.select(selected.get().entryIndex);
             if (destination == null) {
                 RecipeTreeScreen.this.status =
-                        "Saved recipe history entry is unavailable in this modpack";
+                        text("tree.unavailable");
                 minecraft.setScreen(RecipeTreeScreen.this);
             } else {
                 minecraft.setScreen(destination);
@@ -4152,19 +4188,19 @@ public final class RecipeTreeScreen extends Screen {
         private void handleCompareButton() {
             if (!comparisonMode) {
                 comparisonMode = true;
-                comparisonStatus = "Select two versions of the same output";
+                comparisonStatus = text("history.same_output");
                 updateCompareButton();
                 return;
             }
             if (comparisonEntries.size() != 2) {
-                comparisonStatus = "Select exactly two tree versions to compare";
+                comparisonStatus = text("history.exactly_two");
                 return;
             }
             List<Integer> entries = comparisonEntries.stream().sorted().toList();
             RecipeTreeScreen older = history.screenAt(entries.get(0));
             RecipeTreeScreen newer = history.screenAt(entries.get(1));
             if (older == null || newer == null) {
-                comparisonStatus = "A selected tree is unavailable in this modpack";
+                comparisonStatus = text("history.selected_unavailable");
                 return;
             }
             minecraft.setScreen(new TreeComparisonScreen(
@@ -4185,12 +4221,12 @@ public final class RecipeTreeScreen extends Screen {
                 int existing = comparisonEntries.iterator().next();
                 if (!history.descriptor(existing).itemKey()
                         .equals(history.descriptor(entryIndex).itemKey())) {
-                    comparisonStatus = "Choose two versions of the same output";
+                    comparisonStatus = text("history.choose_same_output");
                     return;
                 }
             }
             if (comparisonEntries.size() >= 2) {
-                comparisonStatus = "Two versions are already selected";
+                comparisonStatus = text("history.already_two");
                 return;
             }
             comparisonEntries.add(entryIndex);
@@ -4201,9 +4237,9 @@ public final class RecipeTreeScreen extends Screen {
             if (compareButton == null) return;
             compareButton.setMessage(Component.literal(comparisonMode
                     ? comparisonEntries.size() == 2
-                    ? "Compare now"
-                    : "Compare " + comparisonEntries.size() + "/2"
-                    : "Compare"));
+                    ? text("history.compare_now")
+                    : text("history.compare_count", "n", comparisonEntries.size())
+                    : text("history.compare")));
         }
 
         @Override
@@ -4220,10 +4256,10 @@ public final class RecipeTreeScreen extends Screen {
         @Override
         public void tick() {
             super.tick();
-            while (nextLegacyDepthIndex < history.size()) {
-                int entryIndex = history.size() - 1 - nextLegacyDepthIndex++;
-                if (history.descriptor(entryIndex).treeDepth() > 0) continue;
-                history.ensureDepth(entryIndex);
+            while (nextUncountedIndex < history.size()) {
+                int entryIndex = history.size() - 1 - nextUncountedIndex++;
+                if (history.counted(entryIndex)) continue;
+                history.ensureCounted(entryIndex);
                 break;
             }
         }
@@ -4257,152 +4293,193 @@ public final class RecipeTreeScreen extends Screen {
         }
     }
 
+    /** Sharing, importing and exporting. Work with files or the website never holds up the game. */
     private final class TransferScreen extends Screen {
-        private EditBox command;
-        private List<Path> files = List.of();
-        private int filePage;
-        private String message = "Share the primary tree, or import clipboard JSON / a saved file.";
+        private static final int ROW = 24;
+
+        private String message = text("transfer.intro");
+        private boolean busy;
+        private boolean exporting;
         private int left;
         private int top;
         private int panelWidth;
+        private int panelHeight;
 
-        private TransferScreen() { super(Component.literal("Import / Export")); }
-
-        @Override protected void init() {
-            panelWidth = Math.min(480, Math.max(200, width - 16));
-            left = (width - panelWidth) / 2;
-            top = Math.max(8, (height - 270) / 2);
-            int column = (panelWidth - 30) / 2;
-            addRenderableWidget(Button.builder(Component.literal("Export primary tree"), b -> shareTree())
-                    .bounds(left + 10, top + 28, column, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Import clipboard JSON"), b -> importTree(null))
-                    .bounds(left + 20 + column, top + 28, column, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("History / versions"), b -> openHistory())
-                    .bounds(left + 10, top + 52, column, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Save snapshot version"), b -> {
-                saveSnapshot(); message = "Snapshot baseline saved; edits now change its working version.";
-            }).bounds(left + 20 + column, top + 52, column, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Open share folder"), b -> openShareFolder())
-                    .bounds(left + 10, top + 76, column, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Refresh files"), b -> { filePage = 0; rebuildWidgets(); })
-                    .bounds(left + 20 + column, top + 76, column, 20).build());
-            try { files = RecipeTreeTransfer.listShareFiles(RecipeTreeShareFiles.directory(FMLPaths.CONFIGDIR.get())); }
-            catch (IOException error) { JeiExportMod.LOGGER.error("Cannot list tree import files", error); message = error.getMessage(); }
-            int visible = Math.max(1, Math.min(4, (height - top - 184) / 24));
-            filePage = Mth.clamp(filePage, 0, Math.max(0, (files.size() - 1) / visible));
-            for (int row = 0; row < visible && filePage * visible + row < files.size(); row++) {
-                Path file = files.get(filePage * visible + row);
-                addRenderableWidget(Button.builder(Component.literal(font.plainSubstrByWidth(file.getFileName().toString(), panelWidth - 44)), b -> importTree(file))
-                        .bounds(left + 10, top + 104 + row * 24, panelWidth - 20, 20).build());
-            }
-            int bottom = top + 104 + visible * 24;
-            if (files.size() > visible) {
-                addRenderableWidget(Button.builder(Component.literal("< Files"), b -> { filePage--; rebuildWidgets(); })
-                        .bounds(left + 10, bottom, 70, 20).build()).active = filePage > 0;
-                addRenderableWidget(Button.builder(Component.literal("Files >"), b -> { filePage++; rebuildWidgets(); })
-                        .bounds(left + 84, bottom, 70, 20).build()).active = (filePage + 1) * visible < files.size();
-            }
-            command = addRenderableWidget(new EditBox(font, left + 10, bottom + 26, panelWidth - 94, 20, Component.literal("Exporter command")));
-            command.setMaxLength(80); command.setValue("/jeiexport all");
-            addRenderableWidget(Button.builder(Component.literal("Run"), b -> runExportCommand())
-                    .bounds(left + panelWidth - 78, bottom + 26, 68, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Sync"),
-                            b -> minecraft.setScreen(new RecipeTreeSyncScreen(this, history::persist)))
-                    .bounds(left + 10, bottom + 50, 110, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-                    .bounds(left + panelWidth - 78, bottom + 50, 68, 20).build());
-        }
-
-        private void runExportCommand() {
-            String text = command.getValue().trim();
-            if (text.startsWith("/")) text = text.substring(1);
-            try {
-                var dispatcher = new com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack>();
-                ExportCommands.register(dispatcher);
-                int result = dispatcher.execute(text, minecraft.player.createCommandSourceStack());
-                message = result > 0 ? "Command completed. Export progress appears in chat." : "Command failed; see chat and the log.";
-            } catch (Exception error) {
-                JeiExportMod.LOGGER.warn("Recipe Tree export command failed: {}", text, error);
-                message = "Command failed: " + error.getMessage();
-            }
-        }
-
-        @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-            renderBackground(graphics);
-            graphics.fill(left, top, left + panelWidth, height - 4, 0xf0181a1b);
-            graphics.flush();
-            graphics.pose().pushPose();
-            graphics.pose().translate(0, 0, 10);
-            graphics.drawString(font, title, left + 10, top + 9, 0xffffffff, false);
-            super.render(graphics, mouseX, mouseY, partialTick);
-            graphics.drawString(font, font.plainSubstrByWidth(message, panelWidth - 96), left + 10, height - 15, 0xffb8d7aa, false);
-            graphics.pose().popPose();
-        }
-        @Override public void onClose() { minecraft.setScreen(RecipeTreeScreen.this); }
-        @Override public boolean isPauseScreen() { return false; }
-    }
-
-    private void openShareFolder() {
-        Path directory = RecipeTreeShareFiles.directory(FMLPaths.CONFIGDIR.get());
-        try {
-            Files.createDirectories(directory);
-            Util.getPlatform().openFile(directory.toFile());
-        } catch (Exception error) {
-            JeiExportMod.LOGGER.error("Could not open Recipe Tree share folder {}", directory, error);
-            status = "Could not open share folder; see log";
-        }
-    }
-
-    private final class ShareInstructionsScreen extends Screen {
-        private final String filename;
-        private final String packLabel;
-
-        private ShareInstructionsScreen(String filename) {
-            super(Component.literal("Tree history copied"));
-            this.filename = filename;
-            String label;
-            try {
-                PackIdentity identity = PackIdentityResolver.resolve(FMLPaths.GAMEDIR.get());
-                label = identity.version() == null
-                        ? identity.name()
-                        : identity.name() + " " + identity.version();
-            } catch (Exception error) {
-                JeiExportMod.LOGGER.warn("Could not identify pack for share instructions", error);
-                label = "the matching exported pack version";
-            }
-            this.packLabel = label;
+        private TransferScreen() {
+            super(Component.literal(text("toolbar.transfer")));
         }
 
         @Override
         protected void init() {
-            int actionWidth = Math.min(120, Math.max(60, (width - 40) / 3));
-            int start = (width - actionWidth * 3 - 12) / 2;
-            int y = Math.min(height - 30, height / 2 + 50);
-            addRenderableWidget(Button.builder(Component.literal("Copy JSON"), b -> {
-                try { minecraft.keyboardHandler.setClipboard(RecipeTreeTransfer.readBoundedUtf8(
-                        RecipeTreeShareFiles.directory(FMLPaths.CONFIGDIR.get()).resolve(filename))); }
-                catch (IOException error) { JeiExportMod.LOGGER.error("Could not copy shared tree", error); }
-            }).bounds(start, y, actionWidth, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Open folder"), b -> openShareFolder())
-                    .bounds(start + actionWidth + 6, y, actionWidth, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-                    .bounds(start + actionWidth * 2 + 12, y, actionWidth, 20).build());
+            panelWidth = Math.min(430, Math.max(220, width - 24));
+            panelHeight = Math.min(200, Math.max(188, height - 24));
+            left = (width - panelWidth) / 2;
+            top = Math.max(0, (height - panelHeight) / 2);
+            exporting = exportRunning();
+            boolean exported = PackZip.ready(exportFolder());
+            row(0, text("transfer.share"), () -> shareLink(false), !busy,
+                    text("transfer.open"), () -> shareLink(true), !busy);
+            row(1, text("transfer.import"), this::importClipboard, !busy,
+                    text("transfer.files"), () -> minecraft.setScreen(new TreeFilesScreen(this)), true);
+            row(2, text("transfer.history"), RecipeTreeScreen.this::openHistory, true,
+                    text("transfer.snapshot"), () -> {
+                        saveSnapshot();
+                        message = status;
+                    }, true);
+            row(3, text(exporting ? "export.running" : "transfer.export"), this::confirmExport, !exporting,
+                    text("transfer.export_open"), this::openExport, exported && !exporting && !busy);
+            button(text("transfer.sync"), left + 14, top + panelHeight - 26, 80,
+                    () -> minecraft.setScreen(new RecipeTreeSyncScreen(this, history::persist)));
+            button(text("common.done"), left + panelWidth - 74, top + panelHeight - 26, 60, this::onClose);
+        }
+
+        private void row(int row, String first, Runnable firstAction, boolean firstActive,
+                String second, Runnable secondAction, boolean secondActive) {
+            int column = (panelWidth - 34) / 2;
+            int y = top + 60 + row * ROW;
+            button(first, left + 14, y, column, firstAction).active = firstActive;
+            button(second, left + 20 + column, y, column, secondAction).active = secondActive;
+        }
+
+        private Button button(String label, int x, int y, int buttonWidth, Runnable action) {
+            return addRenderableWidget(Button.builder(Component.literal(label), pressed -> action.run())
+                    .bounds(x, y, buttonWidth, 20).build());
+        }
+
+        private void say(String words, boolean working) {
+            message = words;
+            busy = working;
+            if (minecraft.screen == this) rebuildWidgets();
+        }
+
+        /** Copies a link to this tree, and opens it as well when asked to. */
+        private void shareLink(boolean open) {
+            String json;
+            try {
+                json = sharedTreeJson();
+            } catch (RuntimeException error) {
+                JeiExportMod.LOGGER.error("Could not share the current recipe tree", error);
+                say(text("transfer.share_failed", "reason", error.getMessage()), false);
+                return;
+            }
+            say(text("transfer.sharing"), true);
+            RecipeTreeSyncClient.inBackground(() -> {
+                String link = null;
+                try {
+                    link = TreeLinks.create(RecipeTreeSyncClient::send, json);
+                } catch (IOException | RuntimeException error) {
+                    JeiExportMod.LOGGER.warn("Could not make a link to the recipe tree: {}", error.toString());
+                }
+                String address = link;
+                minecraft.execute(() -> {
+                    minecraft.keyboardHandler.setClipboard(address == null ? json : address);
+                    if (address != null && open) Util.getPlatform().openUri(address);
+                    say(text(address == null ? "transfer.link_failed"
+                            : open ? "transfer.opened" : "transfer.shared"), false);
+                });
+            });
+        }
+
+        private void importClipboard() {
+            String copied = minecraft.keyboardHandler.getClipboard();
+            if (copied == null || copied.isBlank()) {
+                say(text("transfer.empty_clipboard"), false);
+                return;
+            }
+            String code = TreeLinks.codeIn(copied);
+            if (code == null) {
+                if (copied.trim().startsWith("{")) importTree(copied, text("transfer.imported_clipboard"));
+                else say(text("transfer.not_a_tree"), false);
+                return;
+            }
+            say(text("transfer.importing"), true);
+            RecipeTreeSyncClient.inBackground(() -> {
+                String json = null;
+                String problem = null;
+                try {
+                    json = TreeLinks.open(RecipeTreeSyncClient::send, code);
+                } catch (TreeLinks.Refused refused) {
+                    problem = refused.getMessage();
+                } catch (IOException | RuntimeException error) {
+                    JeiExportMod.LOGGER.warn("Could not get the shared recipe tree: {}", error.toString());
+                    problem = text("sync.unreachable");
+                }
+                String tree = json;
+                String reason = problem;
+                minecraft.execute(() -> {
+                    say(reason == null ? "" : text("transfer.import_failed", "reason", reason), false);
+                    // Left while waiting: the player is doing something else by now.
+                    if (tree != null && minecraft.screen == this) importTree(tree, text("transfer.imported_link"));
+                });
+            });
+        }
+
+        private void confirmExport() {
+            minecraft.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(
+                    confirmed -> {
+                        minecraft.setScreen(this);
+                        if (confirmed) startExport();
+                    },
+                    Component.literal(text("export.confirm_title")),
+                    Component.literal(text("export.confirm_text")),
+                    Component.literal(text("export.confirm_yes")),
+                    Component.literal(text("common.cancel"))));
+        }
+
+        private void startExport() {
+            if (exportRunning()) {
+                say(text("export.running"), false);
+                return;
+            }
+            try {
+                ExportJob.start(runtime, java.util.EnumSet.allOf(ExportJob.Phase.class),
+                        ExportManifestContract.DEFAULT_ICON_SCALE, false);
+                say(text("export.started"), false);
+            } catch (Exception error) {
+                JeiExportMod.LOGGER.error("Could not start the export", error);
+                say(text("export.start_failed"), false);
+            }
+        }
+
+        /** Packs the export and shows it beside the page it goes on, ready to be dragged there. */
+        private void openExport() {
+            Path export = exportFolder();
+            String packName = RecipeTreeSyncClient.currentPack().get("name").getAsString();
+            say(text("export.packing"), true);
+            RecipeTreeSyncClient.inBackground(() -> {
+                Path zip = null;
+                try {
+                    zip = PackZip.create(export, packName);
+                } catch (IOException | RuntimeException error) {
+                    JeiExportMod.LOGGER.error("Could not pack the export in {}", export, error);
+                }
+                Path packed = zip;
+                minecraft.execute(() -> {
+                    if (packed != null) {
+                        Util.getPlatform().openUri(RecipeTreeSyncClient.origin() + "/publish#upload");
+                        Util.getPlatform().openFile(packed.getParent().toFile());
+                    }
+                    say(packed == null ? text("export.pack_failed")
+                            : text("export.packed", "file", packed.getFileName()), false);
+                });
+            });
+        }
+
+        @Override
+        public void tick() {
+            super.tick();
+            if (exporting == exportRunning()) return;
+            if (exporting) message = text(ExportJob.lastFinished() ? "export.done" : "export.not_done");
+            rebuildWidgets();
         }
 
         @Override
         public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
             renderBackground(graphics);
-            int panelWidth = Math.min(430, Math.max(220, width - 24));
-            int panelHeight = Math.min(230, Math.max(150, height - 24));
-            int left = (width - panelWidth) / 2;
-            int top = (height - panelHeight) / 2;
             graphics.fill(left, top, left + panelWidth, top + panelHeight, 0xf0181a1b);
             graphics.fill(left, top, left + panelWidth, top + 2, 0xff69a847);
-            graphics.drawString(font, "Primary tree copied", left + 14, top + 14, 0xffffffff, false);
-            graphics.drawWordWrap(font, Component.literal(
-                    "The primary tree is on your clipboard and saved as " + filename
-                    + ". Import it from Import / Export in the mod, or Share on the website. Use the matching pack: " + packLabel + "."),
-                    left + 14, top + 36, panelWidth - 28, 0xffc5d0c1);
+            graphics.drawString(font, title, left + 14, top + 12, 0xffffffff, false);
+            renderNotice(graphics, font, message, left + 14, top + 28, panelWidth - 28);
             super.render(graphics, mouseX, mouseY, partialTick);
         }
 
@@ -4415,6 +4492,155 @@ public final class RecipeTreeScreen extends Screen {
         public boolean isPauseScreen() {
             return false;
         }
+    }
+
+    private static Path exportFolder() {
+        return FMLPaths.GAMEDIR.get().resolve("jei-exports");
+    }
+
+    private static boolean exportRunning() {
+        return ExportJob.current() != null;
+    }
+
+    /** Up to three lines of text, so it never reaches the buttons below it. */
+    private static void renderNotice(
+            GuiGraphics graphics, net.minecraft.client.gui.Font font, String words, int left, int top, int width) {
+        List<net.minecraft.util.FormattedCharSequence> lines = font.split(Component.literal(words), width);
+        for (int index = 0; index < Math.min(3, lines.size()); index++) {
+            graphics.drawString(font, lines.get(index), left, top + index * font.lineHeight, 0xffb8d7aa, false);
+        }
+    }
+
+    /** Trees kept as files on this computer. */
+    private final class TreeFilesScreen extends Screen {
+        private static final int ROW = 24;
+
+        private final Screen parent;
+        private List<Path> files = List.of();
+        private int page;
+        private int left;
+        private int top;
+        private int panelWidth;
+        private int panelHeight;
+        private String message = text("files.intro");
+
+        private TreeFilesScreen(Screen parent) {
+            super(Component.literal(text("files.title")));
+            this.parent = parent;
+        }
+
+        @Override
+        protected void init() {
+            panelWidth = Math.min(430, Math.max(220, width - 24));
+            panelHeight = Math.min(230, Math.max(150, height - 24));
+            left = (width - panelWidth) / 2;
+            top = (height - panelHeight) / 2;
+            try {
+                files = RecipeTreeTransfer.listShareFiles(shareFolder());
+            } catch (IOException error) {
+                JeiExportMod.LOGGER.error("Could not list the saved recipe trees", error);
+                files = List.of();
+                message = text("files.read_failed");
+            }
+            int visible = Math.max(1, (panelHeight - 114) / ROW);
+            int lastPage = Math.max(0, (files.size() - 1) / visible);
+            page = Mth.clamp(page, 0, lastPage);
+            for (int row = 0; row < visible && page * visible + row < files.size(); row++) {
+                Path file = files.get(page * visible + row);
+                button(font.plainSubstrByWidth(file.getFileName().toString(), panelWidth - 44),
+                        left + 14, top + 52 + row * ROW, panelWidth - 28, () -> importFile(file));
+            }
+            int third = (panelWidth - 40) / 3;
+            int y = top + panelHeight - 50;
+            button(text("files.save"), left + 14, y, third, this::saveTree);
+            button(text("files.open_folder"), left + 20 + third, y, third, this::openFolder);
+            button(text("files.refresh"), left + 26 + third * 2, y, third, () -> {
+                message = text("files.intro");
+                rebuildWidgets();
+            });
+            if (lastPage > 0) {
+                button(text("files.previous"), left + 14, y + ROW, 70, () -> turnPage(-1)).active = page > 0;
+                button(text("files.next"), left + 90, y + ROW, 70, () -> turnPage(1)).active = page < lastPage;
+            }
+            button(text("common.back"), left + panelWidth - 74, y + ROW, 60, this::onClose);
+        }
+
+        private Button button(String label, int x, int y, int buttonWidth, Runnable action) {
+            return addRenderableWidget(Button.builder(Component.literal(label), pressed -> action.run())
+                    .bounds(x, y, buttonWidth, 20).build());
+        }
+
+        private void turnPage(int by) {
+            page += by;
+            rebuildWidgets();
+        }
+
+        private void importFile(Path file) {
+            try {
+                importTree(RecipeTreeTransfer.readBoundedUtf8(file),
+                        text("transfer.imported_file", "file", file.getFileName()));
+            } catch (IOException error) {
+                JeiExportMod.LOGGER.error("Could not read the saved recipe tree {}", file, error);
+                message = text("transfer.import_failed", "reason", error.getMessage());
+            }
+        }
+
+        private void saveTree() {
+            try {
+                Files.createDirectories(shareFolder());
+                String name = target.getHoverName().getString().replaceAll("[^\\p{L}\\p{N} _-]+", "").trim();
+                if (name.isEmpty()) name = "tree";
+                Path file = shareFolder().resolve(name + RecipeTreeShareFiles.FILE_SUFFIX);
+                for (int copy = 2; Files.exists(file); copy++) {
+                    file = shareFolder().resolve(name + " " + copy + RecipeTreeShareFiles.FILE_SUFFIX);
+                }
+                Files.writeString(file, sharedTreeJson(), StandardCharsets.UTF_8,
+                        java.nio.file.StandardOpenOption.CREATE_NEW);
+                message = text("files.saved", "file", file.getFileName());
+            } catch (IOException | RuntimeException error) {
+                JeiExportMod.LOGGER.error("Could not save the recipe tree", error);
+                message = text("files.save_failed");
+            }
+            page = 0;
+            rebuildWidgets();
+        }
+
+        private void openFolder() {
+            try {
+                Files.createDirectories(shareFolder());
+                Util.getPlatform().openFile(shareFolder().toFile());
+            } catch (IOException | RuntimeException error) {
+                JeiExportMod.LOGGER.error("Could not open Recipe Tree share folder {}", shareFolder(), error);
+                message = text("files.folder_failed");
+            }
+        }
+
+        @Override
+        public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+            renderBackground(graphics);
+            graphics.fill(left, top, left + panelWidth, top + panelHeight, 0xf0181a1b);
+            graphics.fill(left, top, left + panelWidth, top + 2, 0xff69a847);
+            graphics.drawString(font, title, left + 14, top + 12, 0xffffffff, false);
+            renderNotice(graphics, font, message, left + 14, top + 28, panelWidth - 28);
+            if (files.isEmpty()) {
+                graphics.drawCenteredString(font, text("files.none"), width / 2, top + 72, 0xff8f9b8b);
+            }
+            super.render(graphics, mouseX, mouseY, partialTick);
+        }
+
+        @Override
+        public void onClose() {
+            minecraft.setScreen(parent);
+        }
+
+        @Override
+        public boolean isPauseScreen() {
+            return false;
+        }
+    }
+
+    private static Path shareFolder() {
+        return RecipeTreeShareFiles.directory(FMLPaths.CONFIGDIR.get());
     }
 
     private List<TreeComparisonRow> compareTrees(
@@ -4441,14 +4667,14 @@ public final class RecipeTreeScreen extends Screen {
                     ? after.ingredientName()
                     : before.ingredientName() + " → " + after.ingredientName();
             rows.add(new TreeComparisonRow(
-                    "Recipe choices",
+                    text("compare.recipe_choices"),
                     name,
                     recipeChoiceLabel(before),
                     recipeChoiceLabel(after)));
         }
-        appendAmountComparisons(rows, "Materials", older.materials, newer.materials);
-        appendAmountComparisons(rows, "Crafting types", older.processes, newer.processes);
-        appendAmountComparisons(rows, "Byproducts", older.byproducts, newer.byproducts);
+        appendAmountComparisons(rows, text("panel.materials"), older.materials, newer.materials);
+        appendAmountComparisons(rows, text("compare.types"), older.processes, newer.processes);
+        appendAmountComparisons(rows, text("panel.byproducts"), older.byproducts, newer.byproducts);
         return List.copyOf(rows);
     }
 
@@ -4463,17 +4689,18 @@ public final class RecipeTreeScreen extends Screen {
 
     private static String recipeChoiceLabel(
             RecipeTreeProgress.RecipeHistorySelection selection) {
-        if (selection == null) return "Not in tree";
-        if (selection.recipeKey() == null || selection.recipeKey().isBlank()) return selection.reusableInput() ? "Reusable input" : "No recipe";
+        if (selection == null) return text("compare.not_in_tree");
+        if (selection.recipeKey() == null || selection.recipeKey().isBlank()) return text(selection.reusableInput() ? "compare.reusable_input" : "common.no_recipe");
         String type = selection.recipeType() == null || selection.recipeType().isBlank()
-                ? "Recipe" : selection.recipeType();
+                ? text("compare.recipe") : selection.recipeType();
         int separator = selection.recipeKey().indexOf('|');
         String identity = separator >= 0 && separator + 1 < selection.recipeKey().length()
                 ? selection.recipeKey().substring(separator + 1)
                 : selection.recipeKey();
         int namespace = identity.indexOf(':');
         if (namespace >= 0 && namespace + 1 < identity.length()) identity = identity.substring(namespace + 1);
-        return type + " · " + identity + (selection.reusableInput() ? " (reusable)" : "");
+        return text(selection.reusableInput() ? "compare.choice_reusable" : "compare.choice",
+                "type", type, "recipe", identity);
     }
 
     private static void appendAmountComparisons(
@@ -4525,7 +4752,7 @@ public final class RecipeTreeScreen extends Screen {
                 int newerIndex,
                 TreeComparisonData older,
                 TreeComparisonData newer) {
-            super(Component.literal("Compare recipe trees"));
+            super(Component.literal(text("compare.title")));
             this.returnScreen = returnScreen;
             this.olderIndex = olderIndex;
             this.newerIndex = newerIndex;
@@ -4545,13 +4772,13 @@ public final class RecipeTreeScreen extends Screen {
             contentHeight = comparisonContentHeight();
             scrollOffset = Mth.clamp(scrollOffset, 0, maximumScroll());
             int buttonTop = panelTop + panelHeight - 26;
-            addRenderableWidget(Button.builder(Component.literal("Open older"), button -> open(olderIndex))
+            addRenderableWidget(Button.builder(Component.literal(text("compare.open_older")), button -> open(olderIndex))
                     .bounds(panelLeft + 10, buttonTop, 82, 20)
                     .build());
-            addRenderableWidget(Button.builder(Component.literal("Open newer"), button -> open(newerIndex))
+            addRenderableWidget(Button.builder(Component.literal(text("compare.open_newer")), button -> open(newerIndex))
                     .bounds(panelLeft + 98, buttonTop, 82, 20)
                     .build());
-            addRenderableWidget(Button.builder(Component.literal("Back"), button -> onClose())
+            addRenderableWidget(Button.builder(Component.literal(text("common.back")), button -> onClose())
                     .bounds(panelLeft + panelWidth - 68, buttonTop, 58, 20)
                     .build());
         }
@@ -4568,10 +4795,9 @@ public final class RecipeTreeScreen extends Screen {
                     panelLeft + panelWidth, panelTop + panelHeight, 0xf0181a1b);
             graphics.fill(panelLeft, panelTop,
                     panelLeft + panelWidth, panelTop + 2, 0xff69a847);
-            graphics.drawString(font, "Compare recipe trees",
+            graphics.drawString(font, title,
                     panelLeft + 10, panelTop + 10, 0xffffffff, false);
-            String subtitle = older.itemName + "  ·  " + rows.size()
-                    + (rows.size() == 1 ? " difference" : " differences");
+            String subtitle = counted("compare.differences", rows.size(), "item", older.itemName);
             graphics.drawString(font,
                     font.plainSubstrByWidth(subtitle, Math.max(1, panelWidth - 20)),
                     panelLeft + 10, panelTop + 24, 0xffaeb7aa, false);
@@ -4580,10 +4806,10 @@ public final class RecipeTreeScreen extends Screen {
             int oldLeft = panelLeft + 10 + labelWidth;
             int newLeft = oldLeft + valueWidth;
             graphics.drawString(font,
-                    "Older · " + older.amount + "x · depth " + older.depth,
+                    text("compare.older", "amount", older.amount, "n", older.selections.size()),
                     oldLeft + 4, panelTop + 48, 0xffc5d0c1, false);
             graphics.drawString(font,
-                    "Newer · " + newer.amount + "x · depth " + newer.depth,
+                    text("compare.newer", "amount", newer.amount, "n", newer.selections.size()),
                     newLeft + 4, panelTop + 48, 0xffc5d0c1, false);
 
             graphics.enableScissor(panelLeft + 8, listTop,
@@ -4592,7 +4818,7 @@ public final class RecipeTreeScreen extends Screen {
             String group = null;
             if (rows.isEmpty()) {
                 graphics.drawCenteredString(font,
-                        "These saved trees are identical",
+                        text("compare.identical"),
                         panelLeft + panelWidth / 2,
                         listTop + 24,
                         0xffc5d0c1);
@@ -4698,7 +4924,7 @@ public final class RecipeTreeScreen extends Screen {
                 String preferredRecipeKey,
                 List<ItemStack> nextPath,
                 PlanNode previousRoot) {
-            super(Component.literal("Open recipe tree item"));
+            super(Component.literal(text("open.title")));
             this.openedItem = openedItem.copyWithCount(1);
             this.preferredRecipeKey = preferredRecipeKey;
             this.nextPath = nextPath.stream().map(stack -> stack.copyWithCount(1)).toList();
@@ -4740,13 +4966,13 @@ public final class RecipeTreeScreen extends Screen {
                     (panelWidth - horizontalPadding * 2 - buttonGap) / 2);
             int buttonTop = panelTop + panelHeight - 52;
             Button addButton = addRenderableWidget(Button.builder(
-                            Component.literal("Add to current tree"),
+                            Component.literal(text("open.add")),
                             button -> addStartingNode(openedItem, preferredRecipeKey))
                     .bounds(panelLeft + horizontalPadding, buttonTop, buttonWidth, 20)
                     .build());
             addButton.active = startingNodes.size() < MAX_STARTING_NODES;
             addRenderableWidget(Button.builder(
-                            Component.literal("Start new tree"),
+                            Component.literal(text("open.new")),
                             button -> minecraft.setScreen(createNewTreeScreen(
                                     openedItem,
                                     preferredRecipeKey,
@@ -4755,7 +4981,7 @@ public final class RecipeTreeScreen extends Screen {
                     .bounds(panelLeft + horizontalPadding + buttonWidth + buttonGap,
                             buttonTop, buttonWidth, 20)
                     .build());
-            addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
+            addRenderableWidget(Button.builder(Component.literal(text("common.done")), button -> onClose())
                     .bounds(panelLeft + panelWidth - 82, panelTop + panelHeight - 26, 70, 20)
                     .build());
         }
@@ -4773,11 +4999,11 @@ public final class RecipeTreeScreen extends Screen {
             graphics.drawString(font, itemName,
                     panelLeft + 36, panelTop + 18, 0xffffffff, false);
             String prompt = startingNodes.size() >= MAX_STARTING_NODES
-                    ? "The current tree already has " + MAX_STARTING_NODES + " starting items."
-                    : "This item is not a starting item in the current tree.";
+                    ? text("open.full", "n", MAX_STARTING_NODES)
+                    : text("open.not_in_tree");
             graphics.drawCenteredString(font, prompt,
                     panelLeft + panelWidth / 2, panelTop + 48, 0xffaeb7aa);
-            graphics.drawCenteredString(font, "Add it here, or begin a separate tree?",
+            graphics.drawCenteredString(font, text("open.question"),
                     panelLeft + panelWidth / 2, panelTop + 62, 0xffd7e6ce);
             renderRecipes(graphics, mouseX, mouseY);
             super.render(graphics, mouseX, mouseY, partialTick);
@@ -4788,7 +5014,7 @@ public final class RecipeTreeScreen extends Screen {
             int availableWidth = Math.max(1, recipeAreaRight - recipeAreaLeft);
             int availableHeight = Math.max(1, recipeAreaBottom - recipeAreaTop);
             if (previewRecipes.isEmpty()) {
-                graphics.drawCenteredString(font, "No recipes",
+                graphics.drawCenteredString(font, text("common.no_recipes"),
                         panelLeft + panelWidth / 2,
                         recipeAreaTop + availableHeight / 2 - 4,
                         0xffb8bdc2);
@@ -4943,7 +5169,7 @@ public final class RecipeTreeScreen extends Screen {
         private int scrollRow;
 
         private StartingNodePickerScreen() {
-            super(Component.literal("Add starting node"));
+            super(Component.literal(text("start.title")));
             this.catalog = BuiltInRegistries.ITEM.stream()
                     .map(ItemStack::new)
                     .filter(stack -> !stack.isEmpty())
@@ -4966,11 +5192,11 @@ public final class RecipeTreeScreen extends Screen {
                     panelTop + 30,
                     Math.max(80, panelWidth - 104),
                     20,
-                    Component.literal("Search starting items"));
-            search.setHint(Component.literal("Search items"));
+                    Component.literal(text("start.search_name")));
+            search.setHint(Component.literal(text("start.search")));
             search.setResponder(this::filterCatalog);
             addRenderableWidget(search);
-            addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
+            addRenderableWidget(Button.builder(Component.literal(text("common.done")), button -> onClose())
                     .bounds(panelLeft + panelWidth - 82, panelTop + 30, 70, 20)
                     .build());
             gridLeft = panelLeft + 12;
@@ -5030,8 +5256,7 @@ public final class RecipeTreeScreen extends Screen {
             graphics.fill(panelLeft, panelTop,
                     panelLeft + panelWidth, panelTop + 2, 0xff69a847);
             graphics.drawString(font,
-                    "Add start · right-click extra starts to remove · "
-                            + startingNodes.size() + "/" + MAX_STARTING_NODES,
+                    text("start.heading", "n", startingNodes.size(), "total", MAX_STARTING_NODES),
                     panelLeft + 12, panelTop + 12, 0xffffffff, false);
             Optional<Integer> hovered = itemIndexAt(mouseX, mouseY);
             int firstIndex = scrollRow * columns;
@@ -5147,9 +5372,9 @@ public final class RecipeTreeScreen extends Screen {
                 ITypedIngredient<?> selectedIngredient,
                 PlanNode selectedNode,
                 List<RecipeChoice> choices) {
-            super(Component.literal(kind == PickerKind.INPUT_RECIPE
-                    ? "Choose input recipe"
-                    : "Choose output"));
+            super(Component.literal(text(kind == PickerKind.INPUT_RECIPE
+                    ? "picker.input_title"
+                    : "picker.output_title")));
             this.kind = kind;
             this.selectedIngredient = selectedIngredient;
             this.selectedNode = selectedNode;
@@ -5203,18 +5428,18 @@ public final class RecipeTreeScreen extends Screen {
             layoutChoices();
             scrollOffset = Mth.clamp(scrollOffset, 0, maximumScroll());
             int bottom = pickerTop + pickerHeight - 26;
-            addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
+            addRenderableWidget(Button.builder(Component.literal(text("common.done")), button -> onClose())
                     .bounds(pickerLeft + pickerWidth - 68, bottom, 58, 20).build());
             if (selectedNode != null && selectedNode.parent != null) {
-                addRenderableWidget(Button.builder(Component.literal("Reusable: " + (selectedNode.manualReusableInput ? "ON" : "OFF")), button -> {
+                addRenderableWidget(Button.builder(Component.literal(text("picker.reusable", "state", onOff(selectedNode.manualReusableInput))), button -> {
                     toggleReusable(selectedNode);
-                    button.setMessage(Component.literal("Reusable: " + (selectedNode.manualReusableInput ? "ON" : "OFF")));
+                    button.setMessage(Component.literal(text("picker.reusable", "state", onOff(selectedNode.manualReusableInput))));
                 }).bounds(pickerLeft + 10, bottom, 112, 20).build());
             }
             int headerButtonRight = pickerLeft + pickerWidth - 10;
             if (kind == PickerKind.INPUT_RECIPE) {
                 noRecipeButton = addRenderableWidget(Button.builder(
-                                Component.literal("No recipe"), button -> clearRecipeSelection())
+                                Component.literal(text("common.no_recipe")), button -> clearRecipeSelection())
                         .bounds(headerButtonRight - 76, pickerTop + 7, 76, 20).build());
                 headerButtonRight = noRecipeButton.getX() - 6;
                 if (selectedNode.hasIngredientOptions()) {
@@ -5226,7 +5451,7 @@ public final class RecipeTreeScreen extends Screen {
                 }
             }
             openJeiButton = addRenderableWidget(Button.builder(
-                            Component.translatable("button.jeiexport.open_jei"),
+                            Component.literal(text("common.open_jei")),
                             button -> openJei(selectedIngredient))
                     .bounds(headerButtonRight - 76, pickerTop + 7, 76, 20).build());
         }
@@ -5305,13 +5530,14 @@ public final class RecipeTreeScreen extends Screen {
             graphics.fill(pickerLeft, pickerTop, pickerLeft + pickerWidth, pickerTop + pickerHeight, 0xf0181a1b);
             graphics.fill(pickerLeft, pickerTop, pickerLeft + pickerWidth, pickerTop + 2, 0xff69a847);
             renderIngredient(graphics, selectedIngredient, pickerLeft + 10, pickerTop + 9, 16);
-            String prompt = kind == PickerKind.INPUT_RECIPE ? "Input recipe for " : "Output using ";
-            String choiceCount = choices.size() + (choices.size() == 1 ? " choice" : " choices");
+            String prompt = text(kind == PickerKind.INPUT_RECIPE ? "picker.input_for" : "picker.output_using",
+                    "item", ingredientDisplayName(selectedIngredient));
+            String choiceCount = counted("picker.choices", choices.size());
             int countRight = openJeiButton.getX() - 8;
             int countLeft = countRight - font.width(choiceCount);
             int titleLeft = pickerLeft + 32;
             String title = font.plainSubstrByWidth(
-                    prompt + ingredientDisplayName(selectedIngredient),
+                    prompt,
                     Math.max(1, countLeft - titleLeft - 8));
             graphics.drawString(font, title, pickerLeft + 32, pickerTop + 13, 0xffffffff, false);
             graphics.drawString(font, choiceCount, countLeft, pickerTop + 13, 0xffaeb7aa, false);
@@ -5331,7 +5557,7 @@ public final class RecipeTreeScreen extends Screen {
                 if (optionalLayout.isEmpty()) {
                     graphics.fill(cardLeft, cardTop,
                             cardLeft + placement.width, cardTop + placement.height, 0xff4a2525);
-                    graphics.drawCenteredString(font, "Layout unavailable",
+                    graphics.drawCenteredString(font, text("picker.layout_unavailable"),
                             cardLeft + placement.width / 2,
                             cardTop + placement.height / 2 - 4,
                             0xffff8f8f);
@@ -5397,7 +5623,7 @@ public final class RecipeTreeScreen extends Screen {
             hitboxes = List.copyOf(rendered);
             groupHeaderHitboxes = List.copyOf(renderedHeaders);
 
-            String scrollStatus = maximumScroll() > 0 ? "Scroll to browse all recipes" : "All recipes shown";
+            String scrollStatus = text(maximumScroll() > 0 ? "picker.scroll" : "picker.all_shown");
             graphics.drawString(font, selectedNode != null && selectedNode.parent != null ? "" : scrollStatus, pickerLeft + 10,
                     pickerTop + pickerHeight - 20, 0xffaeb7aa, false);
             renderScrollBar(graphics);
@@ -5455,8 +5681,8 @@ public final class RecipeTreeScreen extends Screen {
                     ingredientGridPanelLeft + ingredientGridPanelWidth,
                     ingredientGridPanelTop + 2,
                     0xff69a847);
-            String title = "Choose item " + (selectedNode.ingredientOptionIndex + 1)
-                    + " / " + optionCount;
+            String title = text("picker.choose_item",
+                    "n", selectedNode.ingredientOptionIndex + 1, "total", optionCount);
             graphics.drawCenteredString(font, title,
                     ingredientGridPanelLeft + ingredientGridPanelWidth / 2,
                     ingredientGridPanelTop + 10,
@@ -5500,9 +5726,9 @@ public final class RecipeTreeScreen extends Screen {
             }
             ingredientOptionHitboxes = List.copyOf(rendered);
 
-            String footer = totalRows > ingredientGridVisibleRows
-                    ? "Scroll to browse items"
-                    : "Click an item to select it";
+            String footer = text(totalRows > ingredientGridVisibleRows
+                    ? "picker.scroll_items"
+                    : "picker.click_item");
             graphics.drawCenteredString(font, footer,
                     ingredientGridPanelLeft + ingredientGridPanelWidth / 2,
                     ingredientGridPanelTop + ingredientGridPanelHeight - 14,
@@ -5699,8 +5925,9 @@ public final class RecipeTreeScreen extends Screen {
         private void updateChangeItemButton() {
             if (changeItemButton == null) return;
             changeItemButton.setMessage(Component.literal(
-                    "Change item " + (selectedNode.ingredientOptionIndex + 1)
-                            + "/" + selectedNode.ingredientOptions.size()));
+                    text("picker.change_item",
+                            "n", selectedNode.ingredientOptionIndex + 1,
+                            "total", selectedNode.ingredientOptions.size())));
         }
 
         private boolean isVisible(PickerPlacement placement) {
@@ -5753,10 +5980,8 @@ public final class RecipeTreeScreen extends Screen {
                 treeNodes = List.of();
                 recipeBoxes = List.of();
                 status = changed == 0
-                        ? "Favorite recipe is already used everywhere"
-                        : changed == 1
-                                ? "Favorite recipe changed for 1 node"
-                                : "Favorite recipe changed for " + changed + " nodes";
+                        ? text("tree.favorite_same")
+                        : counted("tree.favorite", changed);
                 minecraft.setScreen(RecipeTreeScreen.this);
                 return;
             }
@@ -5768,7 +5993,7 @@ public final class RecipeTreeScreen extends Screen {
                 JeiExportMod.LOGGER.error(
                         "Output navigation recipe {} did not expose an item output",
                         choice.page.key);
-                status = "Cannot open a non-item recipe output as the tree root";
+                status = text("tree.output_not_item");
                 minecraft.setScreen(RecipeTreeScreen.this);
                 return;
             }
@@ -5805,10 +6030,8 @@ public final class RecipeTreeScreen extends Screen {
             recipeBoxes = List.of();
             treeViewInitialized = false;
             status = changed == 0
-                    ? "No matching recipe nodes were expanded"
-                    : changed == 1
-                            ? "No recipe selected for 1 matching node"
-                            : "No recipe selected for " + changed + " matching nodes";
+                    ? text("tree.cleared_none")
+                    : counted("tree.cleared", changed);
             minecraft.setScreen(RecipeTreeScreen.this);
         }
 
@@ -6128,11 +6351,26 @@ public final class RecipeTreeScreen extends Screen {
             return screen;
         }
 
-        private void ensureDepth(int entryIndex) {
-            if (entryIndex < 0 || entryIndex >= entries.size()) return;
+        /**
+         * True when the saved form lists every node. Trees from another device, and those saved by
+         * an earlier version, list only what was chosen.
+         */
+        private boolean counted(int entryIndex) {
             HistoryEntry entry = entries.get(entryIndex);
-            if (entry.descriptor().treeDepth() > 0) return;
-            if (entry.screen(this, runtime) != null) persist();
+            return entry.screen != null || entry.counted || entry.descriptor.selections().stream()
+                    .anyMatch(node -> !node.reusableInput()
+                            && (node.recipeKey() == null || node.recipeKey().isBlank()));
+        }
+
+        /** Rebuilds a tree once so that its saved form lists every node. */
+        private void ensureCounted(int entryIndex) {
+            if (counted(entryIndex)) return;
+            HistoryEntry entry = entries.get(entryIndex);
+            if (entry.screen(this, runtime) == null) return;
+            entry.descriptor();
+            entry.screen = null;
+            entry.counted = true;
+            persist();
         }
 
         private void persist() {
@@ -6314,6 +6552,7 @@ public final class RecipeTreeScreen extends Screen {
             private RecipeTreeProgress.RecipeHistoryEntry descriptor;
             private RecipeTreeScreen screen;
             private boolean savedSnapshot;
+            private boolean counted;
             /** The content last reported to account sync, so unchanged entries cost nothing. */
             private RecipeTreeProgress.RecipeHistoryEntry noted;
 
@@ -6703,14 +6942,14 @@ public final class RecipeTreeScreen extends Screen {
     }
 
     private enum InspectorTab {
-        TYPES("Types"),
-        MATERIALS("Materials"),
-        BYPRODUCTS("Byproducts");
+        TYPES("panel.types"),
+        MATERIALS("panel.materials"),
+        BYPRODUCTS("panel.byproducts");
 
         private final String label;
 
-        InspectorTab(String label) {
-            this.label = label;
+        InspectorTab(String key) {
+            this.label = text(key);
         }
     }
 

@@ -1,5 +1,6 @@
 package com.recipetree.jeiexport112;
 
+import com.recipetree.text.RecipeTreeText;
 import mezz.jei.api.IJeiRuntime;
 import mezz.jei.api.ingredients.IIngredientRegistry;
 
@@ -15,7 +16,10 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Locale;
 import java.util.UUID;
+
+import static com.recipetree.text.RecipeTreeText.text;
 
 final class ExportJob {
     private final ExportRequest request;
@@ -98,6 +102,22 @@ final class ExportJob {
                 "[jeiexport] Export complete in {} ms: items={}, recipes={}, categories={}, failures={} -> {}",
                 durationMillis, context.itemCount(), context.recipeCount, context.categories.size(),
                 context.failureCount(), finalOutput);
+    }
+
+    /** What a finished export saved, for the player. */
+    String summary() {
+        int failures = context.failureCount();
+        return text("export.finished",
+                "time", RecipeTreeText.duration(elapsedMillis()),
+                "items", number(context.itemCount()),
+                "recipes", number(context.recipeCount),
+                "reuse", text("export.fresh"),
+                "notes", failures > 0 ? text("export.notes", "n", number(failures)) : "",
+                "folder", finalOutput);
+    }
+
+    private static String number(long amount) {
+        return String.format(Locale.ROOT, "%,d", amount);
     }
 
     void abort(Throwable cause) {

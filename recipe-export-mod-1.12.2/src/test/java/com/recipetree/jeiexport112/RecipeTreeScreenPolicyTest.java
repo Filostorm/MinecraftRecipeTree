@@ -52,15 +52,6 @@ public class RecipeTreeScreenPolicyTest {
     }
 
     @Test
-    public void shareDialogButtonsStayWithinTheLegacyTextureWidth() {
-        assertEquals(200, RecipeTreeScreen.MAX_NATIVE_BUTTON_WIDTH);
-        assertEquals(160, RecipeTreeScreen.shareDialogActionWidth(430));
-        assertEquals(104, RecipeTreeScreen.shareDialogActionWidth(300));
-        assertTrue(RecipeTreeScreen.shareDialogActionWidth(1000)
-                <= RecipeTreeScreen.MAX_NATIVE_BUTTON_WIDTH);
-    }
-
-    @Test
     public void largeTreesBoundAvailabilityWorkPerRenderedFrame() {
         assertEquals(16, RecipeTreeScreen.MAX_AVAILABILITY_CHECKS_PER_FRAME);
         assertTrue(RecipeTreeScreen.MAX_AVAILABILITY_CHECKS_PER_FRAME
@@ -134,9 +125,9 @@ public class RecipeTreeScreenPolicyTest {
                         "Right click: view recipes using this item"),
                 RecipeTreeScreen.nodePanelActionLines(
                         "1", false, 0, 1, false));
-        assertEquals("Reusable input: OFF (R)",
+        assertEquals("Reusable: OFF (R)",
                 RecipeTreeScreen.reusableToggleLabel(false));
-        assertEquals("Reusable input: ON (R)",
+        assertEquals("Reusable: ON (R)",
                 RecipeTreeScreen.reusableToggleLabel(true));
         assertEquals("Reusable: OFF", RecipeTreeScreen.pickerReusableLabel(false));
         assertEquals("Reusable: ON", RecipeTreeScreen.pickerReusableLabel(true));

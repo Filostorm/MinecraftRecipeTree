@@ -3,7 +3,10 @@ package com.recipetree.jeiexport112;
 import mezz.jei.api.IJeiRuntime;
 import mezz.jei.api.ingredients.IIngredientRegistry;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.gui.GuiMainMenu;
+import net.minecraft.util.text.TextComponentString;
+import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.GameType;
 import net.minecraft.world.WorldSettings;
 import net.minecraft.world.WorldType;
@@ -26,6 +29,8 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 final class ExportCoordinator {
     private static final int VIEWER_STABILIZATION_TICKS = 40;
 
@@ -39,6 +44,7 @@ final class ExportCoordinator {
     private boolean createWorldAttempted;
     private boolean systemAutoChecked;
     private int exitCountdown = -1;
+    private boolean lastFinished;
 
     synchronized void enqueue(ExportRequest request, String source) {
         if (queued.size() >= 16) {
@@ -52,6 +58,24 @@ final class ExportCoordinator {
                 request.pack.version == null ? "(not supplied)" : "'" + request.pack.version + "'",
                 request.pack.source, request.output, request.requireWorld, request.createWorld,
                 request.exitOnComplete);
+    }
+
+    /** True while an export runs or waits to start. */
+    synchronized boolean busy() {
+        return activeRequest != null || !queued.isEmpty();
+    }
+
+    /** True when the last export this session was saved in full. */
+    boolean lastFinished() {
+        return lastFinished;
+    }
+
+    private static void chat(String message, TextFormatting color) {
+        EntityPlayerSP player = Minecraft.getMinecraft().player;
+        if (player == null) return;
+        TextComponentString line = new TextComponentString(text("export.chat", "message", message));
+        line.getStyle().setColor(color);
+        player.sendMessage(line);
     }
 
     @SubscribeEvent
@@ -212,6 +236,9 @@ final class ExportCoordinator {
         }
         if (activeJob.isComplete()) {
             boolean success = !activeJob.isFailed();
+            lastFinished = success;
+            chat(success ? activeJob.summary() : text("export.failed"),
+                    success ? TextFormatting.GREEN : TextFormatting.RED);
             finishMarker(activeRequest, success, success ? null : "Export aborted; inspect Minecraft log and staging output");
             if (activeRequest.exitOnComplete) {
                 exitCountdown = 40;
@@ -268,6 +295,8 @@ final class ExportCoordinator {
 
     private void failBeforeStart(String reason) {
         JeiExportMod.LOGGER.error("[jeiexport] Request failed before export start: {}", reason);
+        lastFinished = false;
+        chat(text("export.start_failed"), TextFormatting.RED);
         finishMarker(activeRequest, false, reason);
         if (activeRequest.exitOnComplete) {
             exitCountdown = 40;

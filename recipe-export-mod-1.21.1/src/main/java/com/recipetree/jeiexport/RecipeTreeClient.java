@@ -1,5 +1,7 @@
 package com.recipetree.jeiexport;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 import com.mojang.blaze3d.platform.InputConstants;
 import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.runtime.IJeiRuntime;
@@ -189,7 +191,7 @@ public final class RecipeTreeClient {
         IJeiRuntime runtime = JeiExportPlugin.runtime();
         if (runtime == null) {
             minecraft.player.displayClientMessage(
-                    Component.literal("Recipe Tree is waiting for JEI to finish loading."), true);
+                    Component.literal(text("game.waiting_for_jei")), true);
             return;
         }
 
@@ -215,7 +217,7 @@ public final class RecipeTreeClient {
 
         if (target.isEmpty()) {
             minecraft.player.displayClientMessage(
-                    Component.literal("Hover a JEI or inventory item, or hold an item, then press G."), true);
+                    Component.literal(text("game.hover_item")), true);
             return;
         }
         ItemStack openedItem = target.get().copyWithCount(1);

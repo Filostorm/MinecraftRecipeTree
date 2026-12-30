@@ -1,5 +1,7 @@
 package com.recipetree.jeiexport;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -170,8 +172,8 @@ final class ExportContext {
 
     String incrementalStatus() {
         return previous == null
-                ? "starting fresh"
-                : String.format(java.util.Locale.ROOT, "%,d already saved", reusedTotal());
+                ? text("export.reuse_none")
+                : text("export.reuse", "n", String.format(java.util.Locale.ROOT, "%,d", reusedTotal()));
     }
 
     ItemCatalog catalog(IIngredientManager manager) throws IOException {

@@ -9,6 +9,8 @@ import net.minecraft.util.text.TextComponentString;
 
 import java.io.IOException;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 final class ExportCommand extends CommandBase {
     private final ExportCoordinator coordinator;
 
@@ -40,9 +42,10 @@ final class ExportCommand extends CommandBase {
             ExportRequest request = ExportRequest.fromCommand(args.length == 0 ? null : args[0],
                     Minecraft.getMinecraft());
             coordinator.enqueue(request, "client command");
-            sender.sendMessage(new TextComponentString("[jeiexport] Export queued: " + request.output));
+            sender.sendMessage(new TextComponentString(text("export.chat", "message",
+                    text("export.queued", "folder", request.output))));
         } catch (IOException e) {
-            throw new CommandException("Invalid export request: " + e.getMessage());
+            throw new CommandException(text("export.invalid", "reason", e.getMessage()));
         }
     }
 }

@@ -52,8 +52,8 @@ export const MAX_SYNC_TREE_SELECTIONS = 2048;
 export const MAX_SYNC_TREES_PER_ACCOUNT = 200;
 export const MAX_SYNC_PUSH_CHANGES = 8;
 export const MAX_SYNC_DEVICES_PER_ACCOUNT = 10;
-// Free-tier D1 Workers allow 50 queries per invocation. A full push batch spends at most three
-// per change (revision bump, guarded write, conflict read) on top of authentication.
+// Free-tier D1 Workers allow 50 queries per invocation. A full push batch spends at most four
+// per change (revision bump, guarded write, world name, conflict read) on top of authentication.
 const MAX_PUSH_BODY_BYTES = 4 * 1_048_576 + 64 * 1024;
 const PULL_PAGE_TREES = 25;
 const PULL_SUMMARY_PAGE_TREES = 100;
@@ -87,6 +87,7 @@ interface TreeRow {
   source: string;
   document: string | null;
   updated_at: number;
+  world_name: string | null;
 }
 
 interface TreeChange {
@@ -97,9 +98,16 @@ interface TreeChange {
   minecraftVersion: string;
   packName: string | null;
   rootKey: string;
+  /** The Minecraft world it was made in, when the sender knows. */
+  worldName: string | null;
 }
 
-function requestOriginAllowed(request: Request, url: URL): boolean {
+/** A tree with the name of its world. */
+const TREE_SELECT = `SELECT t.tree_id, t.revision, t.deleted, t.source, t.document, t.updated_at, w.world_name
+  FROM account_trees t
+  LEFT JOIN account_tree_worlds w ON w.user_id = t.user_id AND w.tree_id = t.tree_id`;
+
+export function requestOriginAllowed(request: Request, url: URL): boolean {
   const origin = request.headers.get('origin');
   if (!origin) return false;
   try {
@@ -161,6 +169,7 @@ function treeRecord(row: TreeRow) {
     deleted: row.deleted === 1,
     source: row.source,
     updatedAt: row.updated_at,
+    worldName: row.world_name,
     document: row.deleted === 1 || row.document === null
       ? null
       : (JSON.parse(row.document) as unknown),
@@ -212,6 +221,7 @@ interface TreeSummaryRow {
   root_key: string;
   byte_length: number;
   updated_at: number;
+  world_name: string | null;
 }
 
 /** What changed, without the documents: enough for a phone or browser to list an account's trees. */
@@ -222,10 +232,11 @@ async function pullTreeSummaries(
 ): Promise<Response> {
   const rows = await db
     .prepare(
-      `SELECT tree_id, revision, deleted, source, minecraft_version, pack_name, root_key,
-              byte_length, updated_at
-       FROM account_trees
-       WHERE user_id = ? AND revision > ? ORDER BY revision LIMIT ?`,
+      `SELECT t.tree_id, t.revision, t.deleted, t.source, t.minecraft_version, t.pack_name,
+              t.root_key, t.byte_length, t.updated_at, w.world_name
+       FROM account_trees t
+       LEFT JOIN account_tree_worlds w ON w.user_id = t.user_id AND w.tree_id = t.tree_id
+       WHERE t.user_id = ? AND t.revision > ? ORDER BY t.revision LIMIT ?`,
     )
     .bind(caller.userId, since, PULL_SUMMARY_PAGE_TREES + 1)
     .all<TreeSummaryRow>();
@@ -244,6 +255,7 @@ async function pullTreeSummaries(
       packName: row.pack_name,
       rootKey: row.root_key,
       byteLength: row.byte_length,
+      worldName: row.world_name,
     })),
   });
 }
@@ -252,8 +264,7 @@ async function readTree(caller: SyncCaller, db: D1Database, treeId: string): Pro
   if (!TREE_ID_PATTERN.test(treeId)) return noStoreJson({error: 'Not found.'}, 404);
   const row = await db
     .prepare(
-      `SELECT tree_id, revision, deleted, source, document, updated_at FROM account_trees
-       WHERE user_id = ? AND tree_id = ? LIMIT 1`,
+      `${TREE_SELECT} WHERE t.user_id = ? AND t.tree_id = ? LIMIT 1`,
     )
     .bind(caller.userId, treeId)
     .first<TreeRow>();
@@ -295,8 +306,7 @@ async function pullTrees(caller: SyncCaller, db: D1Database, url: URL): Promise<
   const through = candidates[pageLength - 1].revision;
   const rows = await db
     .prepare(
-      `SELECT tree_id, revision, deleted, source, document, updated_at FROM account_trees
-       WHERE user_id = ? AND revision > ? AND revision <= ? ORDER BY revision`,
+      `${TREE_SELECT} WHERE t.user_id = ? AND t.revision > ? AND t.revision <= ? ORDER BY t.revision`,
     )
     .bind(caller.userId, since, through)
     .all<TreeRow>();
@@ -340,6 +350,7 @@ function requireChanges(body: unknown): TreeChange[] {
         minecraftVersion: '',
         packName: null,
         rootKey: '',
+        worldName: null,
       };
     }
     try {
@@ -351,6 +362,8 @@ function requireChanges(body: unknown): TreeChange[] {
         minecraftVersion: described.minecraftVersion,
         packName: described.packName,
         rootKey: described.rootKey,
+        // A name that cannot be shown must not keep the tree itself from syncing.
+        worldName: boundedText(value.worldName, 80) ? value.worldName : null,
       };
     } catch (error) {
       throw new RequestRefused(
@@ -432,8 +445,24 @@ async function writeChange(
             change.id,
             change.baseRevision,
           );
-  const [bumped, written] = await db.batch([bump, write]);
-  if (!bumped.success || !written.success) throw new Error('A synced tree could not be saved.');
+  const statements = [bump, write];
+  if (change.worldName !== null) {
+    // Only the write above can have stored this revision, so a refused one names nothing.
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO account_tree_worlds (user_id, tree_id, world_name)
+           SELECT t.user_id, t.tree_id, ? FROM account_trees t
+           JOIN account_sync_state state ON state.user_id = t.user_id AND state.revision = t.revision
+           WHERE t.user_id = ? AND t.tree_id = ?
+           ON CONFLICT (user_id, tree_id) DO NOTHING`,
+        )
+        .bind(change.worldName, caller.userId, change.id),
+    );
+  }
+  const saved = await db.batch(statements);
+  const [bumped, written] = saved;
+  if (saved.some(result => !result.success)) throw new Error('A synced tree could not be saved.');
   if ((written.meta?.changes ?? 0) !== 1) return {status: 'conflict'};
   const revision = (bumped.results?.[0] as {revision?: unknown} | undefined)?.revision;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision)) {
@@ -486,8 +515,7 @@ async function pushTrees(
     }
     const current = await db
       .prepare(
-        `SELECT tree_id, revision, deleted, source, document, updated_at FROM account_trees
-         WHERE user_id = ? AND tree_id = ? LIMIT 1`,
+        `${TREE_SELECT} WHERE t.user_id = ? AND t.tree_id = ? LIMIT 1`,
       )
       .bind(caller.userId, change.id)
       .first<TreeRow>();

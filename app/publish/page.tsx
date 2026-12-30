@@ -57,39 +57,29 @@ export default function PublishPage() {
               <li>
                 <span className={styles.number}>3</span>
                 <div>
-                  <h4>Run the export</h4>
-                  <p>Open chat and use the command for your Minecraft version:</p>
-                  <div className={styles.commands}>
-                    <span>
-                      <strong>1.20.1 or 1.21.1</strong>
-                      <code className={styles.command}>/jeiexport all</code>
-                    </span>
-                    <span>
-                      <strong>1.12.2</strong>
-                      <code className={styles.command}>/jeiexport</code>
-                    </span>
-                  </div>
+                  <h4>Export the pack</h4>
+                  <p>
+                    Point at any item and press <strong>G</strong>. Click{' '}
+                    <strong>Import / Export</strong>, then <strong>Export this pack</strong>. You can
+                    keep playing while it runs.
+                  </p>
                 </div>
               </li>
               <li>
                 <span className={styles.number}>4</span>
                 <div>
-                  <h4>Make your ZIP</h4>
+                  <h4>Open the export</h4>
                   <p>
-                    Wait for the export to finish. For your first import, use CurseForge’s Open
-                    Folder action, find <code>jei-exports</code>, and zip that folder. After later
-                    exports, use <code>jei-exports-update.zip</code> when it is available; keep the
-                    full folder as your fallback.
+                    When it is done, click <strong>Open export in Recipe Tree</strong>. This page
+                    opens, along with a folder that holds your ZIP.
                   </p>
                 </div>
               </li>
               <li className={styles.uploadStep} id="upload">
                 <span className={styles.number}>5</span>
                 <div className={styles.uploadStepContent}>
-                  <h4>Import your local exporter ZIP</h4>
-                  <p>
-                    Drag it into the box or tap the box to choose it.
-                  </p>
+                  <h4>Drop the ZIP here</h4>
+                  <p>Drag it into the box, or tap the box to choose it.</p>
                   <PackUploadDropzone />
                 </div>
               </li>

@@ -4,6 +4,8 @@ import net.minecraftforge.common.config.Configuration;
 
 import java.io.File;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 /** User configuration for the live Recipe Tree viewer. */
 final class RecipeTreeConfiguration {
     static final String CATEGORY = "recipe_tree";
@@ -33,8 +35,7 @@ final class RecipeTreeConfiguration {
                 SPAWN_BOOK_KEY,
                 CATEGORY,
                 true,
-                "Give the first player a Recipe Tree guide book when creating a new "
-                        + "singleplayer world.");
+                text("book.config"));
         if (configuration.hasChanged()) configuration.save();
         return fromBookSpawnSetting(spawnBook);
     }

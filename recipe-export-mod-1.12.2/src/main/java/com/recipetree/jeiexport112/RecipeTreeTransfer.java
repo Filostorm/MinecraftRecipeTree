@@ -26,27 +26,35 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 /** Bounded reader for portable Recipe Tree files created by the in-game share action. */
 final class RecipeTreeTransfer {
     static final long MAX_TREE_BYTES = 1024L * 1024L;
     static final int MAX_LISTED_FILES = 128;
+    private static final String MINECRAFT_VERSION = "1.12.2";
 
     private RecipeTreeTransfer() {}
 
-    static RecipeTreeProgress.RecipeHistoryEntry fromFile(
-            Path file,
-            RecipeTreeViewerBridge bridge) throws IOException {
-        return fromJson(readBoundedUtf8(file), bridge);
+    /** A tree read from JSON, and how many of its sources only the website and the app can show. */
+    static final class Imported {
+        final RecipeTreeProgress.RecipeHistoryEntry entry;
+        final int skipped;
+
+        private Imported(RecipeTreeProgress.RecipeHistoryEntry entry, int skipped) {
+            this.entry = entry;
+            this.skipped = skipped;
+        }
     }
 
-    static RecipeTreeProgress.RecipeHistoryEntry fromJson(
+    static Imported read(
             String json,
             RecipeTreeViewerBridge bridge) throws IOException {
         if (json == null || json.trim().isEmpty()) {
-            throw new IOException("The recipe tree JSON is empty");
+            throw new IOException(text("transfer.empty_clipboard"));
         }
         if (json.getBytes(StandardCharsets.UTF_8).length > MAX_TREE_BYTES) {
-            throw new IOException("The recipe tree exceeds the " + MAX_TREE_BYTES + "-byte limit");
+            throw new IOException(text("transfer.too_large"));
         }
         final JsonObject root;
         try {
@@ -61,10 +69,14 @@ final class RecipeTreeTransfer {
         requireInteger(root, "version", 1);
         String direction = string(root, "direction");
         if (!"inputs".equals(direction)) {
-            throw new IOException("Only input recipe trees can be imported");
+            throw new IOException(text("transfer.inputs_only"));
         }
         JsonObject pack = object(root, "pack");
-        requireString(pack, "minecraftVersion", "1.12.2");
+        String theirs = string(pack, "minecraftVersion");
+        if (!MINECRAFT_VERSION.equals(theirs)) {
+            throw new IOException(text("transfer.wrong_version",
+                    "theirs", theirs, "ours", MINECRAFT_VERSION));
+        }
         String rootKey = nonEmptyString(root, "rootKey");
         JsonObject productionPlan = object(root, "productionPlan");
         long amount = positiveLong(productionPlan, "amount");
@@ -77,7 +89,7 @@ final class RecipeTreeTransfer {
         List<RecipeTreeProgress.RecipeHistorySelection> selections =
                 new ArrayList<RecipeTreeProgress.RecipeHistorySelection>();
         Set<String> paths = new HashSet<String>();
-        int treeDepth = 1;
+        int skipped = 0;
         String rootRecipe = null;
         for (int index = 0; index < serializedSelections.size(); index++) {
             JsonElement serialized = serializedSelections.get(index);
@@ -92,10 +104,12 @@ final class RecipeTreeTransfer {
             }
             String itemKey = nonEmptyString(selection, "itemKey");
             JsonObject source = object(selection, "source");
-            requireString(source, "kind", "recipe");
+            if (!"recipe".equals(string(source, "kind"))) {
+                skipped++;
+                continue;
+            }
             String recipeKey = nonEmptyString(source, "recipeKey");
             if (path.isEmpty()) rootRecipe = recipeKey;
-            treeDepth = Math.max(treeDepth, path.size() + 1);
             RecipeTreeViewerBridge.Ingredient ingredient = bridge.findIngredient(itemKey);
             selections.add(new RecipeTreeProgress.RecipeHistorySelection(
                     0,
@@ -107,18 +121,22 @@ final class RecipeTreeTransfer {
                     false));
         }
 
+        if (rootKey.startsWith("item|")) {
+            // The same reading as a synced tree, with its reusable inputs and further starting items.
+            return new Imported(RecipeTreeSyncDocuments.fromPortable(null, root), skipped);
+        }
         RecipeTreeViewerBridge.Ingredient rootIngredient = bridge.findIngredient(rootKey);
         String rootName = rootIngredient == null ? rootKey : rootIngredient.getDisplayName();
-        return new RecipeTreeProgress.RecipeHistoryEntry(
+        return new Imported(new RecipeTreeProgress.RecipeHistoryEntry(
                 rootKey,
                 rootRecipe,
                 amount,
                 false,
-                treeDepth,
+                0,
                 Collections.singletonList(new RecipeTreeProgress.RecipeHistoryRoot(
                         rootKey, rootName, rootRecipe, amount)),
                 selections,
-                false);
+                false), skipped);
     }
 
     static List<Path> listShareFiles(Path directory) throws IOException {
@@ -158,14 +176,14 @@ final class RecipeTreeTransfer {
         return files;
     }
 
-    private static String readBoundedUtf8(Path file) throws IOException {
+    static String readBoundedUtf8(Path file) throws IOException {
         BasicFileAttributes attributes = Files.readAttributes(
                 file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!attributes.isRegularFile()) {
             throw new IOException("Recipe tree must be a regular, non-symbolic-link file: " + file);
         }
         if (attributes.size() > MAX_TREE_BYTES) {
-            throw new IOException("Recipe tree exceeds the " + MAX_TREE_BYTES + "-byte limit");
+            throw new IOException(text("transfer.too_large"));
         }
         ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) attributes.size());
         byte[] buffer = new byte[8192];

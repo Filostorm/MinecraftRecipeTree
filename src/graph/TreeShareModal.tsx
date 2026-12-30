@@ -17,6 +17,7 @@ export function TreeShareModal({
   interfaceZoom = 1,
   onClose,
   onShare,
+  onShareLink,
   onImport,
   onChooseFile,
 }: {
@@ -24,17 +25,22 @@ export function TreeShareModal({
   mode?: 'share' | 'import';
   interfaceZoom?: number;
   onClose: () => void;
-  onShare: () => Promise<string>;
+  /** Shares the tree as a file; with `onShareLink`, needed only where a tree is open. */
+  onShare?: () => Promise<string>;
+  /** Makes a link to the tree and hands it over; returns the link to show. */
+  onShareLink?: () => Promise<{url: string; message: string}>;
   onImport: (raw: string) => Promise<void>;
   onChooseFile: () => Promise<string | null>;
 }) {
   const [raw, setRaw] = useState('');
   const [message, setMessage] = useState('');
+  const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!visible) {
       setRaw('');
       setMessage('');
+      setLink('');
       setBusy(false);
     }
   }, [visible]);
@@ -68,11 +74,11 @@ export function TreeShareModal({
           ]}>
           <View style={styles.header}>
             <View style={{flex: 1}}>
-              <Text style={styles.title}>{mode === 'import' ? 'Import crafting tree' : 'Share or open tree history'}</Text>
+              <Text style={styles.title}>{mode === 'import' ? 'Import crafting tree' : 'Share or open a tree'}</Text>
               <Text style={styles.subtitle}>
                 {mode === 'import'
-                  ? 'Drop or paste a .mrtree.json crafting tree for this modpack version.'
-                  : 'A .mrtree.json history opens against its matching modpack version.'}
+                  ? 'Paste a tree link, or drop a .mrtree.json file for this modpack version.'
+                  : 'Anyone with the link can open this tree as it is now. They cannot change yours.'}
               </Text>
             </View>
             <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.close}>
@@ -80,17 +86,31 @@ export function TreeShareModal({
             </TouchableOpacity>
           </View>
 
-          {mode === 'share' && (
-            <TouchableOpacity
-              accessibilityRole="button"
-              disabled={busy}
-              style={styles.primary}
-              onPress={() => void run(async () => setMessage(await onShare()))}>
-              <Text style={styles.primaryText}>Share current tree history</Text>
-            </TouchableOpacity>
+          {mode === 'share' && onShareLink && onShare && (
+            <View style={styles.actions}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                disabled={busy}
+                style={styles.secondary}
+                onPress={() => void run(async () => setMessage(await onShare()))}>
+                <Text style={styles.secondaryText}>Share as file</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                disabled={busy}
+                style={[styles.primary, {flex: 1}]}
+                onPress={() => void run(async () => {
+                  const shared = await onShareLink();
+                  setLink(shared.url);
+                  setMessage(shared.message);
+                })}>
+                <Text style={styles.primaryText}>{Platform.OS === 'web' ? 'Copy link' : 'Share link'}</Text>
+              </TouchableOpacity>
+            </View>
           )}
+          {!!link && <Text selectable accessibilityLabel={`Tree link ${link}`} style={styles.link}>{link}</Text>}
 
-          <Text style={styles.label}>{mode === 'import' ? 'IMPORT CRAFTING TREE' : 'OPEN SHARED TREE HISTORY'}</Text>
+          <Text style={styles.label}>{mode === 'import' ? 'IMPORT CRAFTING TREE' : 'OPEN A SHARED TREE'}</Text>
           <PortableTreeDropZone
             disabled={busy}
             onDropTree={async dropped => {
@@ -99,13 +119,11 @@ export function TreeShareModal({
             }}
           />
           <TextInput
-            accessibilityLabel="Shared recipe tree JSON"
+            accessibilityLabel="Tree link or JSON"
             multiline
             value={raw}
             onChangeText={setRaw}
-            placeholder={mode === 'import'
-              ? 'Paste .mrtree.json recipe tree JSON here…'
-              : 'Paste the shared .mrtree.json history here…'}
+            placeholder="Paste a tree link or .mrtree.json text here…"
             placeholderTextColor={theme.textDim}
             autoCapitalize="none"
             autoCorrect={false}
@@ -132,7 +150,7 @@ export function TreeShareModal({
               disabled={busy || raw.trim().length === 0}
               style={[styles.primary, styles.importButton, (busy || !raw.trim()) && styles.disabled]}
               onPress={() => void run(() => onImport(raw.trim()))}>
-              <Text style={styles.primaryText}>{busy ? 'Working…' : mode === 'import' ? 'Import tree' : 'Open history'}</Text>
+              <Text style={styles.primaryText}>{busy ? 'Working…' : mode === 'import' ? 'Import tree' : 'Open tree'}</Text>
             </TouchableOpacity>
           </View>
           {!!message && <Text style={styles.message}>{message}</Text>}
@@ -216,5 +234,6 @@ const styles = StyleSheet.create({
   secondaryText: {color: theme.text, fontSize: 12, fontWeight: '700'},
   importButton: {minWidth: 116},
   disabled: {opacity: 0.45},
+  link: {color: theme.text, fontSize: 12, lineHeight: 17},
   message: {color: theme.accent, fontSize: 11, lineHeight: 15},
 });

@@ -33,6 +33,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
+import static com.recipetree.text.RecipeTreeText.text;
+
 /**
  * Keeps this install's recipe trees in step with everyone who holds one sync code.
  *
@@ -53,8 +55,7 @@ import java.util.function.Supplier;
 final class RecipeTreeSync {
     private static final Logger LOGGER = LogManager.getLogger("RecipeTreeSync");
     private static final Gson GSON = new GsonBuilder().create();
-    private static final String FULL_MESSAGE =
-            "Sync storage is full. Delete trees you no longer need on the website.";
+    private static final String FULL_MESSAGE = text("sync.full");
     static final int PUSH_BATCH = 8;
     static final long PUSH_DEBOUNCE_MS = 3_000;
     private static final long OFFLINE_CHECK_MILLIS = 60_000;
@@ -86,16 +87,14 @@ final class RecipeTreeSync {
 
     enum Phase { UNLINKED, IDLE, SYNCING, OFFLINE, ERROR }
 
-    /** What a sync code stands for. A null name means every world of the pack. */
+    /** What a sync code stands for: the trees of one pack. */
     static final class World {
         private final String id;
         private final String code;
-        private final String worldName;
 
-        World(String id, String code, String worldName) {
+        World(String id, String code) {
             this.id = id;
             this.code = code;
-            this.worldName = worldName;
         }
 
         String id() {
@@ -104,10 +103,6 @@ final class RecipeTreeSync {
 
         String code() {
             return code;
-        }
-
-        String worldName() {
-            return worldName;
         }
     }
 
@@ -119,10 +114,9 @@ final class RecipeTreeSync {
         private final int accountTrees;
         private final long lastSyncedAtMillis;
         private final String code;
-        private final String worldName;
 
         Status(Phase phase, String accountName, String message, int pending, int accountTrees,
-                long lastSyncedAtMillis, String code, String worldName) {
+                long lastSyncedAtMillis, String code) {
             this.phase = phase;
             this.accountName = accountName;
             this.message = message;
@@ -130,7 +124,6 @@ final class RecipeTreeSync {
             this.accountTrees = accountTrees;
             this.lastSyncedAtMillis = lastSyncedAtMillis;
             this.code = code;
-            this.worldName = worldName;
         }
 
         Phase phase() {
@@ -160,11 +153,6 @@ final class RecipeTreeSync {
         /** The code in use, or null without one. */
         String code() {
             return code;
-        }
-
-        /** The one world the code is for, or null when it is for every world. */
-        String worldName() {
-            return worldName;
         }
     }
 
@@ -197,12 +185,16 @@ final class RecipeTreeSync {
         JsonObject document;
         String fingerprint;
         String world;
+        /** What the world is called on other devices. */
+        String worldName;
         long baseRevision;
     }
 
     private static final class Mirrored {
         long revision;
         long updatedAt;
+        /** The world the tree was made in, or null when no device told. */
+        String worldName;
         JsonObject document;
     }
 
@@ -213,7 +205,6 @@ final class RecipeTreeSync {
         String accountName;
         String worldId;
         String code;
-        String worldName;
         long cursor;
         /** World, then tree ID, to the fingerprint of that world's copy when it last matched the account. */
         Map<String, Map<String, String>> baselines = new LinkedHashMap<String, Map<String, String>>();
@@ -249,6 +240,7 @@ final class RecipeTreeSync {
     private Stored stored;
     private Map<String, Mirrored> mirror;
     private String activeWorld;
+    private String activeWorldName;
     private Phase phase;
     private String message;
     private long lastSyncedAt;
@@ -300,8 +292,10 @@ final class RecipeTreeSync {
         return linkId;
     }
 
-    synchronized void setActiveWorld(String world) {
+    /** Sets the world being played and what other devices call it. */
+    synchronized void setActiveWorld(String world, String name) {
         activeWorld = world;
+        activeWorldName = name;
     }
 
     /** Changes whenever {@link #takeIncoming} or {@link #takeRenames} may have something new. */
@@ -319,8 +313,15 @@ final class RecipeTreeSync {
                 stored.outbox.size(),
                 live,
                 lastSyncedAt,
-                stored.code,
-                stored.worldName);
+                stored.code);
+    }
+
+    /** The name of the world a tree was made in, or null when it is not known. */
+    synchronized String worldOf(String id) {
+        Pending pending = id == null ? null : stored.outbox.get(id);
+        Mirrored tree = id == null ? null : mirror.get(id);
+        return tree != null && tree.worldName != null ? tree.worldName
+                : pending == null ? null : pending.worldName;
     }
 
     /** The pack label a tree arrived with, reused on upload so its other viewers still match it. */
@@ -354,6 +355,7 @@ final class RecipeTreeSync {
         next.document = document;
         next.fingerprint = fingerprint;
         next.world = activeWorld;
+        next.worldName = activeWorldName;
         next.baseRevision = pending != null ? pending.baseRevision : seenRevision(activeWorld, id);
         stored.outbox.put(id, next);
         saveState();
@@ -469,7 +471,6 @@ final class RecipeTreeSync {
         stored.token = token;
         stored.worldId = world.id();
         stored.code = world.code();
-        stored.worldName = world.worldName();
         phase = Phase.IDLE;
         message = null;
         failures = 0;
@@ -558,7 +559,7 @@ final class RecipeTreeSync {
             LOGGER.info("Recipe Tree sync could not reach the account: {}", offline.toString());
             synchronized (this) {
                 phase = Phase.OFFLINE;
-                message = "Recipe Tree can't be reached. Changes upload when the connection returns.";
+                message = text("sync.unreachable_queued");
                 if (!stored.outbox.isEmpty()) {
                     schedule(RETRY_DELAYS_MS[Math.min(failures, RETRY_DELAYS_MS.length - 1)]);
                 }
@@ -568,7 +569,7 @@ final class RecipeTreeSync {
             LOGGER.error("Recipe Tree sync failed", broken);
             synchronized (this) {
                 phase = Phase.ERROR;
-                message = "Sync failed: " + broken.getMessage();
+                message = text("sync.failed", "reason", broken.getMessage());
             }
         } finally {
             synchronized (this) {
@@ -593,6 +594,7 @@ final class RecipeTreeSync {
                     change.addProperty("id", entry.getKey());
                     change.addProperty("baseRevision", pending.baseRevision);
                     change.add("document", pending.document);
+                    if (pending.worldName != null) change.addProperty("worldName", pending.worldName);
                     changes.add(change);
                     batch.put(entry.getKey(), pending);
                     if (batch.size() == PUSH_BATCH) break;
@@ -642,6 +644,9 @@ final class RecipeTreeSync {
         tree.revision = revision;
         tree.updatedAt = clock.getAsLong();
         tree.document = document;
+        // The first name the server was given stays.
+        Mirrored known = mirror.get(id);
+        tree.worldName = known != null && known.worldName != null ? known.worldName : sent.worldName;
         mirror.put(id, tree);
         if (sent.world != null) {
             setBaseline(sent.world, id, sent.fingerprint);
@@ -690,6 +695,7 @@ final class RecipeTreeSync {
         tree.revision = revision;
         tree.updatedAt = clock.getAsLong();
         tree.document = document;
+        tree.worldName = worldName(current);
         mirror.put(id, tree);
         updatesVersion = CHANGES.incrementAndGet();
         return true;
@@ -733,6 +739,11 @@ final class RecipeTreeSync {
         }
     }
 
+    private static String worldName(JsonObject remote) {
+        JsonElement name = remote.get("worldName");
+        return name != null && name.isJsonPrimitive() ? name.getAsString() : null;
+    }
+
     /** Returns true when the mirror changed. */
     private boolean mirrorRemote(JsonObject remote) {
         if (!remote.has("id") || !remote.has("revision")) return false;
@@ -754,6 +765,7 @@ final class RecipeTreeSync {
         tree.revision = revision;
         tree.updatedAt = remote.has("updatedAt") ? remote.get("updatedAt").getAsLong() : clock.getAsLong();
         tree.document = document;
+        tree.worldName = worldName(remote);
         mirror.put(id, tree);
         return true;
     }
@@ -808,8 +820,8 @@ final class RecipeTreeSync {
 
     private String refusedMessage() {
         return stored.code == null
-                ? "This install is no longer linked. Choose a code to keep syncing."
-                : "This install was disconnected from its code. Reconnect to keep syncing.";
+                ? text("sync.not_linked")
+                : text("sync.was_disconnected");
     }
 
     static JsonObject object(String body) {

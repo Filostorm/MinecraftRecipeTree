@@ -4,8 +4,8 @@ import {packNameKey} from '../data/packName.ts';
 /**
  * The worlds this device syncs with by their code.
  *
- * A world is one shared set of trees and recipe choices that Minecraft made and gave a code: every
- * world of a pack, or a single one. Typing the code gives this device a token of its own, so no
+ * A world here is one shared set of trees and recipe choices that Minecraft made and gave a code. It
+ * covers a whole pack; codes made for a single world by an earlier mod still work. Typing the code gives this device a token of its own, so no
  * account is needed. Signed in, the account remembers the codes: worlds joined here are added to
  * it, and worlds it already knows are joined here.
  *
@@ -18,7 +18,7 @@ export interface WorldInfo {
   code: string;
   minecraftVersion: string;
   packName: string;
-  /** Null when the code covers every world of the pack. */
+  /** Set only on an earlier code for a single world; null when it covers the whole pack. */
   worldName: string | null;
 }
 
@@ -97,7 +97,7 @@ export function worldFitsPack(world: WorldInfo, pack: PackLike): boolean {
 }
 
 export function worldLabel(world: WorldInfo): string {
-  return world.worldName ?? 'Every world';
+  return world.worldName ? `${world.packName}, ${world.worldName}` : world.packName;
 }
 
 /** Codes are typed from another screen: spaces, dashes and lower case do not matter. */

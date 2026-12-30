@@ -1,5 +1,6 @@
 package com.recipetree.jeiexport;
 
+import com.recipetree.text.RecipeTreeText;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -29,8 +30,8 @@ final class OutputPathComponentTest {
 
     @Test
     void elapsedTimeUsesPlainLanguage() {
-        assertEquals("9 seconds", ExportJob.friendlyDuration(9_100));
-        assertEquals("1 minute 1 second", ExportJob.friendlyDuration(61_000));
-        assertEquals("6 minutes 14 seconds", ExportJob.friendlyDuration(373_900));
+        assertEquals("9 seconds", RecipeTreeText.duration(9_100));
+        assertEquals("1 minute 1 second", RecipeTreeText.duration(61_000));
+        assertEquals("6 minutes 14 seconds", RecipeTreeText.duration(373_900));
     }
 }
