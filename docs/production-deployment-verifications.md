@@ -393,3 +393,24 @@ Open infrastructure warning:
   working hashed assets, the D1-backed modpack API, and the hydrated browser UI. The missing
   verification header remains an infrastructure follow-up and must not be treated as a passed
   check.
+
+## 2026-12-30 — Sync codes, tree links and the resource map
+
+- Application commit: `f48bdbc` (not yet pushed to `main` when it was deployed)
+- Cloudflare Worker version: `caa22ff3-1d17-43f1-a78e-3b01be26f980`
+- Rollback version: `925737e0-638c-4c32-b6e1-ef23ab293a32`
+- Canonical URL: `https://minecraftrecipetree.craftsmannsoftware.com/`
+
+Passed:
+
+- The homepage contained Vinext's bootstrap import and serialized RSC data, and all 40 referenced assets returned `200`.
+- The viewer hydrated in a browser, opened a tree link, and joined and synced with a code without an account.
+- `/api/datasets`, `/api/modpacks`, `/api/donations`, `/api/auth/session`, `/publish` and `/local-pack-sw.js` returned `200`.
+- Uploads refused a missing and a wrong token; feedback and failure reports refused empty reports with an explanation.
+  No real upload or report was sent.
+- The new sync code and shared tree tables were created on first use.
+
+Open:
+
+- `SUPABASE_SECRET_KEY` is not set on production, as before this release, so deleting an account fails there.
+- A completed Google or Apple sign-in was not exercised.
