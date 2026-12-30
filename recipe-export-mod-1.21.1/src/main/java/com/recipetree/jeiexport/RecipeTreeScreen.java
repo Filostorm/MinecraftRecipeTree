@@ -552,11 +552,11 @@ public final class RecipeTreeScreen extends Screen {
         seenSyncUpdates = version;
         if (outcome.replacement() != null) {
             outcome.replacement().seenSyncUpdates = version;
-            outcome.replacement().status = "Updated from your Recipe Tree account";
+            outcome.replacement().status = "Updated from another device";
             minecraft.setScreen(outcome.replacement());
         } else if (outcome.added() > 0) {
             status = outcome.added() + (outcome.added() == 1 ? " tree" : " trees")
-                    + " synced from your account. Open History to view.";
+                    + " synced from another device. Open History to view.";
             updateButtons();
         }
     }
@@ -4312,8 +4312,8 @@ public final class RecipeTreeScreen extends Screen {
             command.setMaxLength(80); command.setValue("/jeiexport all");
             addRenderableWidget(Button.builder(Component.literal("Run"), b -> runExportCommand())
                     .bounds(left + panelWidth - 78, bottom + 26, 68, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Account sync"),
-                            b -> minecraft.setScreen(new RecipeTreeSyncScreen(this)))
+            addRenderableWidget(Button.builder(Component.literal("Sync"),
+                            b -> minecraft.setScreen(new RecipeTreeSyncScreen(this, history::persist)))
                     .bounds(left + 10, bottom + 50, 110, 20).build());
             addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
                     .bounds(left + panelWidth - 78, bottom + 50, 68, 20).build());
@@ -6199,10 +6199,18 @@ public final class RecipeTreeScreen extends Screen {
             entry.noted = descriptor;
         }
 
+        /** The {@link RecipeTreeSync#linkId} that every entry's {@code noted} content was reported to. */
+        private long notedLink;
+
         /** Reports every entry whose content changed since it was last reported. */
         private void syncLocal() {
             RecipeTreeSync sync = RecipeTreeSyncClient.get();
             if (!sync.linked()) return;
+            if (notedLink != sync.linkId()) {
+                // Another code follows other trees: everything here is new to it.
+                notedLink = sync.linkId();
+                for (HistoryEntry entry : entries) entry.noted = null;
+            }
             Map<String, String> renames = sync.takeRenames();
             Set<String> used = new HashSet<>();
             for (HistoryEntry entry : entries) {

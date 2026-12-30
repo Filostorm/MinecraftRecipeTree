@@ -1,6 +1,5 @@
 package com.recipetree.jeiexport112;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -53,22 +52,12 @@ public class RecipeTreeSyncTest {
         private long revision;
         private boolean online = true;
         private String token = "mrtd_valid";
-        private String approvedCode;
         private int limit = 200;
 
         @Override
         public RecipeTreeSync.Reply send(String method, String path, String bearer, String body) throws IOException {
             if (!online) throw new IOException("offline");
             requests.add(method + " " + path);
-            if (path.equals("/api/sync/link/start")) {
-                return reply(200, "{\"deviceCode\":\"device-secret\",\"userCode\":\"ABCD-2345\","
-                        + "\"verificationUrl\":\"https://evil.example/steal\",\"expiresIn\":600,\"interval\":5}");
-            }
-            if (path.equals("/api/sync/link/poll")) {
-                return "device-secret".equals(approvedCode)
-                        ? reply(200, "{\"status\":\"approved\",\"token\":\"" + token + "\",\"displayName\":\"Alex\"}")
-                        : reply(200, "{\"status\":\"pending\"}");
-            }
             if (!token.equals(bearer)) return reply(401, "{\"error\":\"expired\"}");
             if (method.equals("GET")) {
                 long since = Long.parseLong(path.substring(path.indexOf("since=") + 6));
@@ -153,16 +142,16 @@ public class RecipeTreeSyncTest {
 
     private RecipeTreeSync linked(Account account, String name, String world) {
         RecipeTreeSync sync = install(account, name);
-        sync.startLink("ignored without an executor");
-        account.approvedCode = "device-secret";
         link(sync);
         sync.setActiveWorld(world);
         return sync;
     }
 
-    /** Runs the link exchange the executor would run. */
+    private static final RecipeTreeSync.World WORLD =
+            new RecipeTreeSync.World("world-1", "BCDFG-23456", null);
+
     private static void link(RecipeTreeSync sync) {
-        sync.beginLinkForTest("Minecraft 1.12.2 · Example Pack");
+        sync.connect(WORLD, "mrtd_valid");
     }
 
     private static JsonObject tree(String root, String... recipes) {
@@ -186,20 +175,36 @@ public class RecipeTreeSyncTest {
     }
 
     @Test
-    public void linkingStoresTheTokenAndShowsOnlyTheConfiguredAddress() {
+    public void aCodeStartsSyncingAtOnceAndSurvivesARestart() {
         Account account = new Account();
         RecipeTreeSync sync = install(account, "a");
         assertFalse(sync.linked());
         assertEquals(RecipeTreeSync.Phase.UNLINKED, sync.status().phase());
-        RecipeTreeSync.LinkPrompt prompt = sync.beginLinkForTest("Minecraft");
-        assertEquals("ABCD-2345", prompt.userCode());
-        assertEquals("https://recipes.example/link?code=ABCD-2345", prompt.verificationUrl());
-        assertFalse("an unapproved code links nothing", sync.linked());
-        account.approvedCode = "device-secret";
-        assertFalse(sync.pollLinkForTest());
+        link(sync);
         assertTrue(sync.linked());
-        assertEquals("Alex", sync.status().accountName());
-        assertTrue("the link survives a restart", install(account, "a").linked());
+        assertEquals("BCDFG-23456", sync.status().code());
+        assertNull(sync.status().worldName());
+        assertEquals("BCDFG-23456", install(account, "a").status().code());
+        assertTrue(install(account, "a").linked());
+    }
+
+    @Test
+    public void anotherCodeReceivesEveryTreeWhileReconnectingKeepsWhatWasLearned() {
+        Account account = new Account();
+        RecipeTreeSync sync = linked(account, "a", "save:one");
+        JsonObject piston = tree("item|minecraft:piston", "crafting|piston");
+        sync.noteLocal("tree-1", piston);
+        sync.sync();
+        long before = sync.linkId();
+        link(sync);
+        assertEquals("the same code follows the same trees", before, sync.linkId());
+        sync.noteLocal("tree-1", piston);
+        assertEquals(0, sync.status().pending());
+        sync.connect(new RecipeTreeSync.World("world-2", "CDFGH-34567", "Skyblock"), account.token);
+        assertTrue(before != sync.linkId());
+        assertEquals("Skyblock", sync.status().worldName());
+        sync.noteLocal("tree-1", piston);
+        assertEquals("another code has none of these trees yet", 1, sync.status().pending());
     }
 
     @Test
@@ -365,7 +370,7 @@ public class RecipeTreeSyncTest {
         assertEquals(RecipeTreeSync.Phase.ERROR, sync.status().phase());
         assertEquals(1, sync.status().pending());
         // Linking again uploads what was waiting.
-        account.approvedCode = "device-secret";
+        account.token = "mrtd_valid";
         link(sync);
         sync.setActiveWorld("singleplayer:one");
         sync.sync();
@@ -382,7 +387,7 @@ public class RecipeTreeSyncTest {
         assertEquals(0, sync.status().pending());
         sync.noteLocal("tree-1", tree("item|minecraft:piston", "crafting|piston"));
         sync.sync();
-        assertTrue(sync.status().message().startsWith("Your account is full"));
+        assertTrue(sync.status().message().startsWith("Sync storage is full"));
         assertEquals(1, sync.status().pending());
         long posts = 0;
         for (String request : account.requests) if (request.startsWith("POST /api/sync/trees")) posts++;
@@ -406,7 +411,8 @@ public class RecipeTreeSyncTest {
         sync.unlink();
         assertFalse(sync.linked());
         assertEquals(0, sync.status().accountTrees());
-        assertFalse(new Gson().toJson(readState("a")).contains("mrtd_"));
+        assertFalse(install(account, "a").linked());
+        assertFalse(Files.exists(folder.getRoot().toPath().resolve("a.json")));
     }
 
     @Test
@@ -427,9 +433,7 @@ public class RecipeTreeSyncTest {
                         return "x";
                     }
                 });
-        sync.beginLinkForTest("Minecraft");
-        account.approvedCode = "device-secret";
-        sync.pollLinkForTest();
+        link(sync);
         assertTrue(Files.isRegularFile(folder.getRoot().toPath().resolve("recipe-tree-sync.json")));
         assertTrue(Files.isRegularFile(folder.getRoot().toPath().resolve("recipe-tree-sync-cache.json")));
     }
@@ -443,12 +447,6 @@ public class RecipeTreeSyncTest {
         assertEquals(RecipeTreeSyncClient.DEFAULT_ORIGIN, RecipeTreeSyncClient.normalizeOrigin("http://beta.example"));
         assertEquals(RecipeTreeSyncClient.DEFAULT_ORIGIN,
                 RecipeTreeSyncClient.normalizeOrigin("https://user:secret@beta.example"));
-    }
-
-    private JsonObject readState(String name) throws IOException {
-        Path file = folder.getRoot().toPath().resolve(name + ".json");
-        return new JsonParser().parse(new String(Files.readAllBytes(file), StandardCharsets.UTF_8))
-                .getAsJsonObject();
     }
 
     private static String recipe(Account account, String id) {

@@ -2,6 +2,7 @@ package com.recipetree.jeiexport112;
 
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraftforge.fml.common.Loader;
 
 import java.io.ByteArrayOutputStream;
@@ -12,23 +13,22 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
-import java.util.function.LongSupplier;
-import java.util.function.Supplier;
 
-/** The game's one {@link RecipeTreeSync}: where it stores its state and how it reaches the account. */
+/** The game's sync: where it stores its state, how it reaches the server and what it is called there. */
 final class RecipeTreeSyncClient {
     static final String DEFAULT_ORIGIN = "https://minecraftrecipetree.craftsmannsoftware.com";
     /** Overrides the account server, e.g. {@code -Drecipetree.syncOrigin=https://…} to test a beta. */
     static final String ORIGIN_PROPERTY = "recipetree.syncOrigin";
     private static final int MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
     private static final int NOTED_CACHE_SIZE = 256;
-    private static RecipeTreeSync instance;
+    private static RecipeTreeSyncWorlds instance;
     private static JsonObject pack;
     /**
      * History content already reported in the active world, so reporting a whole History after an
@@ -43,40 +43,41 @@ final class RecipeTreeSyncClient {
                     return size() > NOTED_CACHE_SIZE;
                 }
             };
-    private static boolean notedWhileLinked;
+    /** The {@link RecipeTreeSync#linkId} that the noted content was reported to. */
+    private static long notedLink;
 
     private RecipeTreeSyncClient() {
     }
 
-    static synchronized RecipeTreeSync get() {
+    /** The sync of the world being played. Ask again each time: the world or its code can change. */
+    static RecipeTreeSync get() {
+        return worlds().active();
+    }
+
+    static synchronized RecipeTreeSyncWorlds worlds() {
         if (instance == null) {
-            ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+            final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
                 @Override
                 public Thread newThread(Runnable task) {
-                    Thread thread = new Thread(task, "Recipe Tree account sync");
+                    Thread thread = new Thread(task, "Recipe Tree sync");
                     thread.setDaemon(true);
                     return thread;
                 }
             });
-            String origin = origin();
+            final String origin = origin();
             JsonObject identity = currentPack();
-            instance = new RecipeTreeSync(
+            final String minecraftVersion = identity.get("minecraftVersion").getAsString();
+            final String packName = identity.get("name").getAsString();
+            final HttpTransport transport = new HttpTransport(origin, userAgent());
+            instance = new RecipeTreeSyncWorlds(
                     Loader.instance().getConfigDir().toPath().resolve("recipe-tree-sync.json"),
-                    origin,
-                    identity.get("minecraftVersion").getAsString(),
-                    identity.get("name").getAsString(),
-                    new HttpTransport(origin, userAgent()),
-                    executor,
-                    new LongSupplier() {
+                    minecraftVersion, packName, transport, executor,
+                    new RecipeTreeSyncWorlds.Opener() {
                         @Override
-                        public long getAsLong() {
-                            return System.currentTimeMillis();
-                        }
-                    },
-                    new Supplier<String>() {
-                        @Override
-                        public String get() {
-                            return UUID.randomUUID().toString();
+                        public RecipeTreeSync open(Path stateFile) {
+                            return new RecipeTreeSync(
+                                    stateFile, origin, minecraftVersion, packName, transport, executor,
+                                    System::currentTimeMillis, () -> UUID.randomUUID().toString());
                         }
                     });
         }
@@ -109,10 +110,9 @@ final class RecipeTreeSyncClient {
     /** Tells sync which world's History is live; joining a world also checks the account. */
     static void worldChanged(String world) {
         try {
-            RecipeTreeSync sync = get();
-            sync.setActiveWorld(world);
+            worlds().setWorld(world);
             clearNoted();
-            if (world != null) sync.requestSync();
+            if (world != null) get().requestSync();
         } catch (RuntimeException error) {
             JeiExportMod.LOGGER.warn("[jeiexport] Recipe Tree account sync could not follow the world change", error);
         }
@@ -120,10 +120,9 @@ final class RecipeTreeSyncClient {
 
     /** True when this exact entry content was already reported in the active world. */
     static synchronized boolean alreadyNoted(RecipeTreeSync sync, RecipeTreeProgress.RecipeHistoryEntry entry) {
-        boolean linked = sync.linked();
-        if (linked != notedWhileLinked) {
+        if (notedLink != sync.linkId()) {
             NOTED.clear();
-            notedWhileLinked = linked;
+            notedLink = sync.linkId();
         }
         return NOTED.containsKey(entry);
     }
@@ -134,6 +133,17 @@ final class RecipeTreeSyncClient {
 
     static synchronized void clearNoted() {
         NOTED.clear();
+    }
+
+    /** What this world is called on other devices. */
+    static String worldName() {
+        Minecraft minecraft = Minecraft.getMinecraft();
+        if (minecraft.isSingleplayer() && minecraft.getIntegratedServer() != null) {
+            return RecipeTreeSyncWorlds.displayName(minecraft.getIntegratedServer().getWorldName(), null);
+        }
+        ServerData server = minecraft.getCurrentServerData();
+        return RecipeTreeSyncWorlds.displayName(
+                server == null ? null : server.serverName, server == null ? "" : server.serverIP);
     }
 
     /** How this install is listed under Account on the website. */

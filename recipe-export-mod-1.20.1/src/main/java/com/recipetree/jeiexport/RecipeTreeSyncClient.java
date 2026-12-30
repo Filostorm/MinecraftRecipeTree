@@ -2,6 +2,8 @@ package com.recipetree.jeiexport;
 
 import com.google.gson.JsonObject;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.FMLPaths;
 
@@ -16,35 +18,40 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
-/** The game's one {@link RecipeTreeSync}: where it stores its state and how it reaches the account. */
+/** The game's sync: where it stores its state, how it reaches the server and what it is called there. */
 final class RecipeTreeSyncClient {
     static final String DEFAULT_ORIGIN = "https://minecraftrecipetree.craftsmannsoftware.com";
     /** Overrides the account server, e.g. {@code -Drecipetree.syncOrigin=https://…} to test a beta. */
     static final String ORIGIN_PROPERTY = "recipetree.syncOrigin";
-    private static RecipeTreeSync instance;
+    private static RecipeTreeSyncWorlds instance;
     private static JsonObject pack;
 
     private RecipeTreeSyncClient() {
     }
 
-    static synchronized RecipeTreeSync get() {
+    /** The sync of the world being played. Ask again each time: the world or its code can change. */
+    static RecipeTreeSync get() {
+        return worlds().active();
+    }
+
+    static synchronized RecipeTreeSyncWorlds worlds() {
         if (instance == null) {
             ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(task -> {
-                Thread thread = new Thread(task, "Recipe Tree account sync");
+                Thread thread = new Thread(task, "Recipe Tree sync");
                 thread.setDaemon(true);
                 return thread;
             });
             String origin = origin();
             JsonObject identity = currentPack();
-            instance = new RecipeTreeSync(
+            String minecraftVersion = identity.get("minecraftVersion").getAsString();
+            String packName = identity.get("name").getAsString();
+            HttpTransport transport = new HttpTransport(origin, userAgent());
+            instance = new RecipeTreeSyncWorlds(
                     FMLPaths.CONFIGDIR.get().resolve("recipe-tree-sync.json"),
-                    origin,
-                    identity.get("minecraftVersion").getAsString(),
-                    identity.get("name").getAsString(),
-                    new HttpTransport(origin, userAgent()),
-                    executor,
-                    System::currentTimeMillis,
-                    () -> UUID.randomUUID().toString());
+                    minecraftVersion, packName, transport, executor,
+                    file -> new RecipeTreeSync(
+                            file, origin, minecraftVersion, packName, transport, executor,
+                            System::currentTimeMillis, () -> UUID.randomUUID().toString()));
         }
         return instance;
     }
@@ -73,12 +80,22 @@ final class RecipeTreeSyncClient {
     /** Tells sync which world's History is live; joining a world also checks the account. */
     static void worldChanged(String world) {
         try {
-            RecipeTreeSync sync = get();
-            sync.setActiveWorld(world);
-            if (world != null) sync.requestSync();
+            worlds().setWorld(world);
+            if (world != null) get().requestSync();
         } catch (RuntimeException error) {
             JeiExportMod.LOGGER.warn("Recipe Tree account sync could not follow the world change", error);
         }
+    }
+
+    /** What this world is called on other devices. */
+    static String worldName() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.getSingleplayerServer() != null) {
+            return RecipeTreeSyncWorlds.displayName(
+                    minecraft.getSingleplayerServer().getWorldData().getLevelName(), null);
+        }
+        ServerData server = minecraft.getCurrentServer();
+        return RecipeTreeSyncWorlds.displayName(server == null ? null : server.name, server == null ? "" : server.ip);
     }
 
     /** How this install is listed under Account on the website. */

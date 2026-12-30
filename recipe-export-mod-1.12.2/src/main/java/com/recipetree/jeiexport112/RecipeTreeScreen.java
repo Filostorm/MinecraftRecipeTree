@@ -1215,11 +1215,11 @@ public final class RecipeTreeScreen extends GuiScreen {
         seenSyncUpdates = version;
         if (outcome.replacement != null) {
             outcome.replacement.seenSyncUpdates = version;
-            outcome.replacement.status = "Updated from your Recipe Tree account";
+            outcome.replacement.status = "Updated from another device";
             mc.displayGuiScreen(outcome.replacement);
         } else if (outcome.added > 0) {
             status = outcome.added + (outcome.added == 1 ? " tree" : " trees")
-                    + " synced from your account. Open History to view.";
+                    + " synced from another device. Open History to view.";
             updateButtonLabels();
         }
     }
@@ -3828,7 +3828,7 @@ public final class RecipeTreeScreen extends GuiScreen {
                     contentLeft, 202, Math.min(200, contentRight - contentLeft), 20,
                     "Start JEI data export"));
             buttonList.add(new GuiButton(BUTTON_ACCOUNT_SYNC,
-                    contentLeft, height - 42, 110, 20, "Account sync"));
+                    contentLeft, height - 42, 110, 20, "Sync"));
             buttonList.add(new GuiButton(BUTTON_DONE,
                     panelRight - 102, height - 42, 80, 20, "Done"));
         }
@@ -3860,7 +3860,8 @@ public final class RecipeTreeScreen extends GuiScreen {
                     requestDatasetExportConfirmation();
                     break;
                 case BUTTON_ACCOUNT_SYNC:
-                    mc.displayGuiScreen(new RecipeTreeSyncScreen(this));
+                    mc.displayGuiScreen(new RecipeTreeSyncScreen(
+                            this, () -> persistHistory(currentOrStoredEntry())));
                     break;
                 case BUTTON_DONE:
                     mc.displayGuiScreen(returnScreen);

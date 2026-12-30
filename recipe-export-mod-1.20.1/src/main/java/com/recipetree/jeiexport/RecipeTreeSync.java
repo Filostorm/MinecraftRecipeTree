@@ -12,7 +12,6 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -30,11 +29,15 @@ import java.util.regex.Pattern;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
- * Keeps this install's recipe trees in step with a Recipe Tree account.
+ * Keeps this install's recipe trees in step with everyone who holds one sync code.
+ *
+ * <p>Comments here call the server's copy "the account": the shared trees behind a code, or the
+ * signed-in account an install made with an earlier version was linked to.
  *
  * <p>The game thread only records what changed ({@link #noteLocal}) and collects what arrived
  * ({@link #takeIncoming}); every network request runs on the executor. Edits wait in an outbox
@@ -52,6 +55,8 @@ import java.util.function.Supplier;
 final class RecipeTreeSync {
     private static final Logger LOGGER = LogManager.getLogger("RecipeTreeSync");
     private static final Gson GSON = new GsonBuilder().create();
+    private static final String FULL_MESSAGE =
+            "Sync storage is full. Delete trees you no longer need on the website.";
     static final int PUSH_BATCH = 8;
     static final long PUSH_DEBOUNCE_MS = 3_000;
     private static final long OFFLINE_CHECK_MILLIS = 60_000;
@@ -74,10 +79,6 @@ final class RecipeTreeSync {
 
     enum Phase { UNLINKED, IDLE, SYNCING, OFFLINE, ERROR }
 
-    /** What the player has to do to finish linking: open the address and confirm the code. */
-    record LinkPrompt(String userCode, String verificationUrl, long expiresAtMillis) {
-    }
-
     record Status(
             Phase phase,
             String accountName,
@@ -85,9 +86,12 @@ final class RecipeTreeSync {
             int pending,
             int accountTrees,
             long lastSyncedAtMillis,
-            boolean linking,
-            LinkPrompt link,
-            String linkMessage) {
+            String code,
+            String worldName) {
+    }
+
+    /** What a sync code stands for. A null name means every world of the pack. */
+    record World(String id, String code, String worldName) {
     }
 
     /**
@@ -130,7 +134,11 @@ final class RecipeTreeSync {
     private static final class Stored {
         String origin;
         String token;
+        /** Set only by an install that linked to an account before sync codes existed. */
         String accountName;
+        String worldId;
+        String code;
+        String worldName;
         long cursor;
         /** World, then tree ID, to the fingerprint of that world's copy when it last matched the account. */
         Map<String, Map<String, String>> baselines = new LinkedHashMap<>();
@@ -184,11 +192,10 @@ final class RecipeTreeSync {
     private boolean rerun;
     private int failures;
     private ScheduledFuture<?> scheduled;
-    private boolean linking;
-    private int linkGeneration;
-    private LinkPrompt link;
-    private String linkMessage;
-    private volatile long updatesVersion;
+    /** Never repeats across instances, so moving to another code always reads as a change. */
+    private static final AtomicLong CHANGES = new AtomicLong();
+    private volatile long updatesVersion = CHANGES.incrementAndGet();
+    private volatile long linkId = CHANGES.incrementAndGet();
     private boolean choicesDirty = true;
 
     RecipeTreeSync(
@@ -219,6 +226,16 @@ final class RecipeTreeSync {
         return stored.token != null;
     }
 
+    /** True while this install holds a code or link, even one the server stopped accepting. */
+    synchronized boolean attached() {
+        return stored.token != null || stored.code != null;
+    }
+
+    /** Changes when this install starts following other trees, so all local ones are reported again. */
+    long linkId() {
+        return linkId;
+    }
+
     synchronized void setActiveWorld(String world) {
         activeWorld = world;
     }
@@ -238,9 +255,8 @@ final class RecipeTreeSync {
                 stored.outbox.size() + stored.choiceOutbox.size(),
                 live,
                 lastSyncedAt,
-                linking,
-                link,
-                linkMessage);
+                stored.code,
+                stored.worldName);
     }
 
     /** The pack label a tree arrived with, reused on upload so its other viewers still match it. */
@@ -461,167 +477,61 @@ final class RecipeTreeSync {
         schedule(0);
     }
 
-    /** Forgets the account on this install. Trees already in the world histories stay. */
-    synchronized void unlink() {
-        linkGeneration++;
-        linking = false;
-        link = null;
-        linkMessage = null;
-        stored = new Stored();
-        mirror = new LinkedHashMap<>();
-        phase = Phase.UNLINKED;
-        message = null;
-        lastSyncedAt = 0;
-        saveState();
-        saveMirror();
-        updatesVersion++;
-    }
-
-    synchronized void startLink(String deviceName) {
-        if (linking || executor == null) return;
-        linking = true;
-        link = null;
-        linkMessage = "Requesting a link code…";
-        int generation = ++linkGeneration;
-        executor.execute(() -> beginLink(deviceName, generation));
-    }
-
-    synchronized void cancelLink() {
-        if (!linking) return;
-        linkGeneration++;
-        linking = false;
-        link = null;
-        linkMessage = null;
-    }
-
-    // ---------------------------------------------------------------- linking
-
-    void beginLink(String deviceName, int generation) {
-        JsonObject body = new JsonObject();
-        body.addProperty("deviceName", deviceName);
-        try {
-            Reply reply = transport.send("POST", "/api/sync/link/start", null, GSON.toJson(body));
-            JsonObject response = object(reply.body());
-            if (reply.status() != 200 || response == null) {
-                failLink(generation, reply.status() == 429
-                        ? "Too many link requests. Try again in a few minutes."
-                        : errorText(response, "Recipe Tree could not start linking."));
-                return;
-            }
-            String deviceCode = response.get("deviceCode").getAsString();
-            String userCode = response.get("userCode").getAsString();
-            long expiresIn = Math.max(30, response.get("expiresIn").getAsLong());
-            long interval = Math.max(2, response.get("interval").getAsLong());
-            synchronized (this) {
-                if (generation != linkGeneration) return;
-                testDeviceCode = deviceCode;
-                link = new LinkPrompt(
-                        userCode,
-                        origin + "/link?code=" + URLEncoder.encode(userCode, StandardCharsets.UTF_8),
-                        clock.getAsLong() + expiresIn * 1000);
-                linkMessage = "Waiting for you to approve the code on the website…";
-            }
-            if (executor != null) {
-                executor.schedule(() -> pollLink(deviceCode, interval, generation), interval, TimeUnit.SECONDS);
-            }
-        } catch (IOException | RuntimeException error) {
-            LOGGER.warn("Recipe Tree account linking could not start", error);
-            failLink(generation, "Recipe Tree could not be reached. Check your connection and try again.");
+    /** Starts following the trees behind a code. Its first pass uploads and downloads everything. */
+    synchronized void connect(World world, String token) {
+        if (!world.id().equals(stored.worldId)) {
+            // Nothing learned from other trees applies here, except edits still waiting to upload,
+            // which become new trees behind this code.
+            Map<String, Pending> waiting = stored.outbox;
+            stored = new Stored();
+            for (Pending pending : waiting.values()) pending.baseRevision = 0;
+            stored.outbox = waiting;
+            mirror = new LinkedHashMap<>();
+            linkId = CHANGES.incrementAndGet();
         }
-    }
-
-    /** One poll of a pending link. Returns true while the link is still waiting for approval. */
-    boolean pollLink(String deviceCode, long intervalSeconds, int generation) {
-        synchronized (this) {
-            if (generation != linkGeneration || link == null) return false;
-            if (clock.getAsLong() >= link.expiresAtMillis()) {
-                linking = false;
-                link = null;
-                linkMessage = "That code expired. Start again for a new one.";
-                return false;
-            }
-        }
-        JsonObject body = new JsonObject();
-        body.addProperty("deviceCode", deviceCode);
-        boolean waiting = true;
-        try {
-            Reply reply = transport.send("POST", "/api/sync/link/poll", null, GSON.toJson(body));
-            JsonObject response = object(reply.body());
-            String status = response != null && response.has("status") ? response.get("status").getAsString() : "";
-            if (reply.status() == 200 && "approved".equals(status)) {
-                finishLink(generation, response.get("token").getAsString(),
-                        response.has("displayName") ? response.get("displayName").getAsString() : null);
-                return false;
-            }
-            if (reply.status() == 410 || "expired".equals(status)) {
-                failLink(generation, "That code expired. Start again for a new one.");
-                return false;
-            }
-        } catch (IOException | RuntimeException error) {
-            // A dropped poll is retried until the code itself expires.
-            LOGGER.debug("Recipe Tree link poll failed; retrying", error);
-        }
-        if (executor != null) {
-            executor.schedule(() -> pollLink(deviceCode, intervalSeconds, generation), intervalSeconds, TimeUnit.SECONDS);
-        }
-        return waiting;
-    }
-
-    private synchronized void finishLink(int generation, String token, String accountName) {
-        if (generation != linkGeneration) return;
-        // A fresh link may be to a different account, so nothing learned from the last one is kept
-        // except edits still waiting to upload, which become new trees on this account.
-        Map<String, Pending> waiting = stored.outbox;
-        stored = new Stored();
         stored.origin = origin;
         stored.token = token;
-        stored.accountName = accountName;
-        for (Pending pending : waiting.values()) pending.baseRevision = 0;
-        stored.outbox = waiting;
-        mirror = new LinkedHashMap<>();
-        linking = false;
-        link = null;
-        linkMessage = null;
+        stored.worldId = world.id();
+        stored.code = world.code();
+        stored.worldName = world.worldName();
         phase = Phase.IDLE;
         message = null;
         failures = 0;
         choicesDirty = true;
         saveState();
         saveMirror();
-        updatesVersion++;
+        updatesVersion = CHANGES.incrementAndGet();
         schedule(0);
     }
 
-    private synchronized void failLink(int generation, String reason) {
-        if (generation != linkGeneration) return;
-        linking = false;
-        link = null;
-        linkMessage = reason;
+    /** The token a move to another code leaves unused, or null when it stays with the same trees. */
+    synchronized String replacedBy(World world) {
+        return stored.code == null || world.id().equals(stored.worldId) ? null : stored.token;
     }
 
-    /** Starts a link without an executor and returns what the player would be shown. */
-    LinkPrompt beginLinkForTest(String deviceName) {
-        int generation;
-        synchronized (this) {
-            linking = true;
-            link = null;
-            generation = ++linkGeneration;
+    /**
+     * Forgets the code or account on this install. Trees already in the world histories stay.
+     * Returns the token of a code's connection so the server can forget it too, or null.
+     */
+    synchronized String unlink() {
+        String token = stored.code == null ? null : stored.token;
+        stored = new Stored();
+        mirror = new LinkedHashMap<>();
+        phase = Phase.UNLINKED;
+        message = null;
+        lastSyncedAt = 0;
+        linkId = CHANGES.incrementAndGet();
+        updatesVersion = CHANGES.incrementAndGet();
+        try {
+            Files.deleteIfExists(stateFile);
+            Files.deleteIfExists(mirrorFile);
+        } catch (IOException error) {
+            LOGGER.warn("Could not remove Recipe Tree sync state {}", stateFile, error);
+            saveState();
+            saveMirror();
         }
-        testDeviceCode = null;
-        beginLink(deviceName, generation);
-        synchronized (this) {
-            LinkPrompt prompt = link;
-            if (prompt != null) pollLink(testDeviceCode, 5, generation);
-            return prompt;
-        }
+        return token;
     }
-
-    /** Polls the link started by {@link #beginLinkForTest}; true while it is still waiting. */
-    boolean pollLinkForTest() {
-        return pollLink(testDeviceCode, 5, linkGeneration);
-    }
-
-    private String testDeviceCode;
 
     // ---------------------------------------------------------------- syncing
 
@@ -657,15 +567,17 @@ final class RecipeTreeSync {
                 phase = Phase.IDLE;
                 failures = 0;
                 lastSyncedAt = clock.getAsLong();
-                if (message != null && !message.startsWith("Your account is full")
+                if (message != null && !message.equals(FULL_MESSAGE)
                         && !message.startsWith("Recipe choices")) message = null;
             }
         } catch (Unauthorized refused) {
             synchronized (this) {
-                stored.token = null;
-                phase = Phase.ERROR;
-                message = "This install is no longer linked. Link it again to keep syncing.";
-                saveState();
+                if (token.equals(stored.token)) {
+                    stored.token = null;
+                    phase = Phase.ERROR;
+                    message = refusedMessage();
+                    saveState();
+                }
             }
         } catch (IOException offline) {
             LOGGER.info("Recipe Tree sync could not reach the account: {}", offline.toString());
@@ -719,6 +631,7 @@ final class RecipeTreeSync {
                     ? response.getAsJsonArray("results") : new JsonArray();
             Set<String> answered = new HashSet<>();
             synchronized (this) {
+                if (!token.equals(stored.token)) return;
                 boolean mirrorChanged = false;
                 for (JsonElement element : results) {
                     if (!element.isJsonObject()) continue;
@@ -733,7 +646,7 @@ final class RecipeTreeSync {
                         mirrorChanged = true;
                     } else if ("limit".equals(status)) {
                         held.add(id);
-                        message = "Your account is full. Delete trees you no longer need on the website.";
+                        message = FULL_MESSAGE;
                     } else if ("conflict".equals(status)) {
                         mirrorChanged |= conflict(id, sent, result.has("current") && result.get("current").isJsonObject()
                                 ? result.getAsJsonObject("current") : null);
@@ -798,7 +711,7 @@ final class RecipeTreeSync {
         tree.updatedAt = clock.getAsLong();
         tree.document = document;
         mirror.put(id, tree);
-        updatesVersion++;
+        updatesVersion = CHANGES.incrementAndGet();
         return true;
     }
 
@@ -827,7 +740,7 @@ final class RecipeTreeSync {
                     saveState();
                     saveMirror();
                 }
-                if (offered) updatesVersion++;
+                if (offered) updatesVersion = CHANGES.incrementAndGet();
                 if (!more || !advanced) return;
             }
         }
@@ -937,7 +850,7 @@ final class RecipeTreeSync {
                     } else {
                         held.add(itemKey);
                         if ("limit".equals(status)) {
-                            message = "Your account is full. Delete trees you no longer need on the website.";
+                            message = FULL_MESSAGE;
                         }
                     }
                 }
@@ -1034,7 +947,13 @@ final class RecipeTreeSync {
         return seen == null ? 0L : seen.getOrDefault(id, 0L);
     }
 
-    private static JsonObject object(String body) {
+    private String refusedMessage() {
+        return stored.code == null
+                ? "This install is no longer linked. Choose a code to keep syncing."
+                : "This install was disconnected from its code. Reconnect to keep syncing.";
+    }
+
+    static JsonObject object(String body) {
         if (body == null || body.isBlank()) return null;
         try {
             JsonElement parsed = JsonParser.parseString(body);
@@ -1044,7 +963,7 @@ final class RecipeTreeSync {
         }
     }
 
-    private static String errorText(JsonObject response, String fallback) {
+    static String errorText(JsonObject response, String fallback) {
         return response != null && response.has("error") && response.get("error").isJsonPrimitive()
                 ? response.get("error").getAsString() : fallback;
     }
@@ -1068,7 +987,7 @@ final class RecipeTreeSync {
                 || pending.fingerprint == null);
         if (stored.token != null && !origin.equals(stored.origin)) {
             // The token belongs to another server (a beta test, say) and must never be sent here.
-            LOGGER.warn("Recipe Tree sync was linked to {}; link again to use {}", stored.origin, origin);
+            LOGGER.warn("Recipe Tree sync was connected to {}; connect again to use {}", stored.origin, origin);
             stored = new Stored();
             cache = null;
         }
@@ -1080,7 +999,8 @@ final class RecipeTreeSync {
             mirror = cache.trees;
             mirror.values().removeIf(java.util.Objects::isNull);
         }
-        phase = stored.token == null ? Phase.UNLINKED : Phase.IDLE;
+        phase = stored.token != null ? Phase.IDLE : stored.code != null ? Phase.ERROR : Phase.UNLINKED;
+        if (phase == Phase.ERROR) message = refusedMessage();
     }
 
     private static <T> T read(Path file, Class<T> type) {
